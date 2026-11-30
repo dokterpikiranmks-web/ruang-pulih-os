@@ -14,6 +14,7 @@ import { fileURLToPath } from 'url';
 import { signPatientSession, verifyPatientSession } from '../src/lib/patient/auth.ts';
 import { runAgent7Monitor } from '../src/lib/agents/agent7-monitor.ts';
 import { getWITAParts, createWITAISOString } from '../src/lib/utils/timezone.ts';
+import { evaluateReminderEligibility } from '../src/lib/wa/reminder-guard.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -490,6 +491,191 @@ assert(
   slotFormContent.includes('[Sumber: Website | Ref:'),
   'Pesan WhatsApp Bantuan SlotBookingForm memuat penanda sumber: [Sumber: Website | Ref:'
 );
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 8: PRESISI REMINDER WA WITA (H-1 & H-2 JAM) + 3 HARD GUARDRAILS
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 8] Presisi Reminder WA WITA (H-1 & H-2 Jam) + 3 Hard Guardrails\x1b[0m');
+
+// Sesi klinik baku di Asia/Makassar (WITA, UTC+8):
+// 1. Sesi Pagi  : 10:00 WITA (02:00 UTC)
+// 2. Sesi Sore  : 16:00 WITA (08:00 UTC)
+// 3. Sesi Malam : 19:00 WITA (11:00 UTC)
+
+const targetDate = '2026-12-05';
+const slotPagi = `${targetDate}T10:00:00+08:00`;  // 2026-12-05T02:00:00Z
+const slotSore = `${targetDate}T16:00:00+08:00`;  // 2026-12-05T08:00:00Z
+const slotMalam = `${targetDate}T19:00:00+08:00`; // 2026-12-05T11:00:00Z
+
+// 1. Skenario 1: Tepat di H-1 (2026-12-04 19:00 WITA = 2026-12-04 11:00 UTC) -> HANYA H-1 yang terkirim
+const timeHMinus1Evening = new Date('2026-12-04T11:00:00Z').getTime(); // 19:00 WITA malam sebelum sesi
+
+for (const [sesiName, slotIso] of [['Pagi (10:00)', slotPagi], ['Sore (16:00)', slotSore], ['Malam (19:00)', slotMalam]]) {
+  const appt = { id: `appt-${sesiName}`, slot_start: slotIso, slot_end: slotIso, status: 'BOOKED' };
+  
+  const resH1 = evaluateReminderEligibility({
+    triggerType: 'H_MINUS_1',
+    appointment: appt,
+    hasPriorSent: false,
+    nowMs: timeHMinus1Evening,
+  });
+
+  const resH2 = evaluateReminderEligibility({
+    triggerType: 'H_MINUS_2H',
+    appointment: appt,
+    hasPriorSent: false,
+    nowMs: timeHMinus1Evening,
+  });
+
+  assert(resH1.eligible === true && resH1.action === 'SEND', `[H-1 Sesi ${sesiName}] H-1 wajib SEND saat H-1 malam (19:00 WITA)`);
+  assert(resH2.eligible === false && resH2.action === 'DEFER', `[H-1 Sesi ${sesiName}] H-2 jam wajib DEFER (belum masuk jendela 90-150 menit)`);
+}
+
+// 2. Skenario 2: Tepat di H-2 jam -> HANYA H-2 jam yang terkirim
+// Sesi Pagi 10:00 WITA -> H-2 jam adalah 08:00 WITA (00:00 UTC)
+const timeH2Pagi = new Date('2026-12-05T00:00:00Z').getTime();
+const apptPagi = { id: 'appt-pagi-1', slot_start: slotPagi, slot_end: slotPagi, status: 'BOOKED' };
+
+const resPagiH2 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptPagi,
+  hasPriorSent: false,
+  nowMs: timeH2Pagi,
+});
+const resPagiH1 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_1',
+  appointment: apptPagi,
+  hasPriorSent: false,
+  nowMs: timeH2Pagi,
+});
+assert(resPagiH2.eligible === true && resPagiH2.action === 'SEND', 'Sesi 10:00 WITA di jam 08:00 WITA (00:00 UTC): H-2 jam tepat SEND');
+assert(resPagiH1.eligible === false && resPagiH1.action === 'CANCEL', 'Sesi 10:00 WITA di jam 08:00 WITA: H-1 dibatalkan karena sudah Hari-H');
+
+// Sesi Sore 16:00 WITA -> H-2 jam adalah 14:00 WITA (06:00 UTC)
+const timeH2Sore = new Date('2026-12-05T06:00:00Z').getTime();
+const apptSore = { id: 'appt-sore-1', slot_start: slotSore, slot_end: slotSore, status: 'BOOKED' };
+const resSoreH2 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptSore,
+  hasPriorSent: false,
+  nowMs: timeH2Sore,
+});
+assert(resSoreH2.eligible === true && resSoreH2.action === 'SEND', 'Sesi 16:00 WITA di jam 14:00 WITA (06:00 UTC): H-2 jam tepat SEND');
+
+// Sesi Malam 19:00 WITA -> H-2 jam adalah 17:00 WITA (09:00 UTC)
+const timeH2Malam = new Date('2026-12-05T09:00:00Z').getTime();
+const apptMalam = { id: 'appt-malam-1', slot_start: slotMalam, slot_end: slotMalam, status: 'BOOKED' };
+const resMalamH2 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptMalam,
+  hasPriorSent: false,
+  nowMs: timeH2Malam,
+});
+assert(resMalamH2.eligible === true && resMalamH2.action === 'SEND', 'Sesi 19:00 WITA di jam 17:00 WITA (09:00 UTC): H-2 jam tepat SEND');
+
+// 3. Skenario 3: Setelah sesi mulai (10:05 WITA / 16:00 WITA untuk sesi 10:00) -> 0 REMINDER TERKIRIM
+const time1005WITA = new Date('2026-12-05T02:05:00Z').getTime(); // 10:05 WITA (5 menit setelah mulai)
+const time1600WITA = new Date('2026-12-05T08:00:00Z').getTime(); // 16:00 WITA (6 jam setelah mulai)
+
+const resLateH2_1005 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptPagi,
+  hasPriorSent: false,
+  nowMs: time1005WITA,
+});
+const resLateH1_1005 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_1',
+  appointment: apptPagi,
+  hasPriorSent: false,
+  nowMs: time1005WITA,
+});
+assert(resLateH2_1005.eligible === false && resLateH2_1005.action === 'CANCEL', 'Setelah sesi 10:00 mulai (10:05 WITA): H-2 jam CANCEL (0 reminder terkirim)');
+assert(resLateH1_1005.eligible === false && resLateH1_1005.action === 'CANCEL', 'Setelah sesi 10:00 mulai (10:05 WITA): H-1 CANCEL (0 reminder terkirim)');
+
+const resLateH2_1600 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptPagi,
+  hasPriorSent: false,
+  nowMs: time1600WITA,
+});
+assert(resLateH2_1600.eligible === false && resLateH2_1600.action === 'CANCEL', 'Jauh setelah sesi 10:00 selesai (16:00 WITA): H-2 jam CANCEL (0 reminder terkirim)');
+
+// Uji Anti-Late Send Guardrail: jika diffMinutes <= 15 menit (misal jam 09:50 WITA untuk sesi 10:00)
+const time0950WITA = new Date('2026-12-05T01:50:00Z').getTime(); // 10 menit sebelum mulai
+const resWithin15Min = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptPagi,
+  hasPriorSent: false,
+  nowMs: time0950WITA,
+});
+assert(resWithin15Min.eligible === false && resWithin15Min.action === 'CANCEL', 'Rem Waktu Lewat: 10 menit sebelum sesi (<= 15 min): WAJIB CANCEL — 0 reminder terkirim');
+
+// 4. Skenario 4: Status COMPLETED / CANCELLED / NO_SHOW -> 0 REMINDER TERKIRIM
+for (const inactiveStatus of ['COMPLETED', 'CANCELLED', 'NO_SHOW', 'CHECKED_IN']) {
+  const inactiveAppt = { id: `appt-inactive-${inactiveStatus}`, slot_start: slotPagi, slot_end: slotPagi, status: inactiveStatus };
+  const resInactiveH2 = evaluateReminderEligibility({
+    triggerType: 'H_MINUS_2H',
+    appointment: inactiveAppt,
+    hasPriorSent: false,
+    nowMs: timeH2Pagi, // Walaupun jam tepat H-2
+  });
+  const resInactiveH1 = evaluateReminderEligibility({
+    triggerType: 'H_MINUS_1',
+    appointment: inactiveAppt,
+    hasPriorSent: false,
+    nowMs: timeHMinus1Evening,
+  });
+  assert(resInactiveH2.eligible === false && resInactiveH2.action === 'CANCEL', `Rem Status: Status ${inactiveStatus} dilarang terima H-2 jam (CANCEL)`);
+  assert(resInactiveH1.eligible === false && resInactiveH1.action === 'CANCEL', `Rem Status: Status ${inactiveStatus} dilarang terima H-1 (CANCEL)`);
+}
+
+// 5. Skenario 5: Booking Hari-H untuk sesi malam -> Skip H-1, hanya kirim H-2 jam
+const timeBookingHariH = new Date('2026-12-05T01:00:00Z').getTime(); // Booking jam 09:00 WITA di hari yang sama
+const apptHariHMalam = {
+  id: 'appt-hari-h-malam',
+  slot_start: slotMalam,
+  slot_end: slotMalam,
+  status: 'BOOKED',
+  created_at: new Date(timeBookingHariH).toISOString(),
+};
+
+// Cek saat booking dilakukan (09:00 WITA)
+const resHariH_atBookingH1 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_1',
+  appointment: apptHariHMalam,
+  hasPriorSent: false,
+  nowMs: timeBookingHariH,
+  bookingCreatedAtMs: timeBookingHariH,
+});
+const resHariH_atBookingH2 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptHariHMalam,
+  hasPriorSent: false,
+  nowMs: timeBookingHariH,
+  bookingCreatedAtMs: timeBookingHariH,
+});
+assert(resHariH_atBookingH1.eligible === false && resHariH_atBookingH1.action === 'CANCEL', 'Booking Hari-H: Reminder H-1 wajib di-CANCEL (skip)');
+assert(resHariH_atBookingH2.eligible === false && resHariH_atBookingH2.action === 'DEFER', 'Booking Hari-H jam 09:00 WITA: H-2 jam DEFER (menunggu jam 17:00 WITA)');
+
+// Cek saat jam H-2 tiba (17:00 WITA)
+const resHariH_atH2Window = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptHariHMalam,
+  hasPriorSent: false,
+  nowMs: timeH2Malam,
+  bookingCreatedAtMs: timeBookingHariH,
+});
+assert(resHariH_atH2Window.eligible === true && resHariH_atH2Window.action === 'SEND', 'Booking Hari-H: Saat jam 17:00 WITA tiba (H-2 jam), H-2 jam tepat SEND');
+
+// 6. Skenario 6: Anti-Duplikat (Idempotency) -> Jika hasPriorSent = true, tidak boleh terkirim lagi
+const resDuplicateH2 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptPagi,
+  hasPriorSent: true,
+  nowMs: timeH2Pagi,
+});
+assert(resDuplicateH2.eligible === false && resDuplicateH2.action === 'CANCEL', 'Anti-Duplikat: Reminder H-2 jam yang sudah pernah terkirim wajib CANCEL');
+
 
 // -----------------------------------------------------------------------------
 // REKAPITULASI HASIL TEST GATE FASE 4

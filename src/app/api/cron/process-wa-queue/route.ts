@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { sendWhatsAppMessage } from '@/lib/wa/fonnte';
+import { evaluateReminderEligibility, ReminderAppointmentData } from '@/lib/wa/reminder-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,8 +20,9 @@ export async function POST(request: Request) {
 
     const admin = createAdminClient();
     const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
 
-    // 2. Anti-Timeout: Fetch max 5 pending messages due for sending
+    // 2. Fetch max 10 pending messages due for sending (ordered by scheduled_for)
     const { data: rawQueue, error: fetchError } = await admin
       .from('wa_queue')
       .select('id, patient_id, appointment_id, trigger_type, message_body, scheduled_for, retry_count, patients(whatsapp, full_name)')
@@ -28,7 +30,7 @@ export async function POST(request: Request) {
       .lte('scheduled_for', nowIso)
       .lt('retry_count', 3)
       .order('scheduled_for', { ascending: true })
-      .limit(5);
+      .limit(10);
 
     if (fetchError) {
       console.error('[CRON WA] Fetch queue error:', fetchError);
@@ -41,7 +43,7 @@ export async function POST(request: Request) {
     const queueItems = rawQueue || [];
     const results = [];
 
-    // 3. Process each message sequentially
+    // 3. Process each message with strict WITA guardrails
     for (const item of queueItems) {
       const patient = item.patients as unknown as {
         whatsapp?: string;
@@ -51,7 +53,6 @@ export async function POST(request: Request) {
       const targetPhone = patient?.whatsapp;
 
       if (!targetPhone) {
-        // Mark as failed directly if phone number missing
         await admin
           .from('wa_queue')
           .update({
@@ -62,6 +63,73 @@ export async function POST(request: Request) {
 
         results.push({ id: item.id, status: 'FAILED', error: 'No phone' });
         continue;
+      }
+
+      // Fetch appointment data if appointment_id exists
+      let appointment: ReminderAppointmentData | null = null;
+      let hasPriorSent = false;
+
+      if (item.appointment_id) {
+        const { data: apptData } = await admin
+          .from('appointments')
+          .select('id, slot_start, slot_end, status, created_at')
+          .eq('id', item.appointment_id)
+          .single();
+
+        if (apptData) {
+          appointment = apptData;
+        }
+
+        // Idempotency check: Has this trigger_type already been sent for this appointment?
+        const { data: priorSentList } = await admin
+          .from('wa_queue')
+          .select('id')
+          .eq('appointment_id', item.appointment_id)
+          .eq('trigger_type', item.trigger_type)
+          .eq('status', 'SENT')
+          .neq('id', item.id)
+          .limit(1);
+
+        hasPriorSent = Boolean(priorSentList && priorSentList.length > 0);
+      }
+
+      // Apply 3 Hard Guardrails + Strict WITA Windows
+      const decision = evaluateReminderEligibility({
+        triggerType: item.trigger_type,
+        appointment,
+        hasPriorSent,
+        nowMs,
+        bookingCreatedAtMs: appointment?.created_at
+          ? new Date(appointment.created_at).getTime()
+          : undefined,
+      });
+
+      if (!decision.eligible) {
+        if (decision.action === 'CANCEL') {
+          await admin
+            .from('wa_queue')
+            .update({
+              status: 'CANCELLED',
+              last_error: decision.reason,
+            })
+            .eq('id', item.id);
+
+          results.push({
+            id: item.id,
+            status: 'CANCELLED',
+            reason: decision.reason,
+          });
+          continue;
+        }
+
+        if (decision.action === 'DEFER') {
+          results.push({
+            id: item.id,
+            status: 'DEFERRED',
+            reason: decision.reason,
+          });
+          continue;
+        }
       }
 
       // Send via Fonnte API
@@ -108,6 +176,8 @@ export async function POST(request: Request) {
       success: true,
       processed_count: queueItems.length,
       sent_count: results.filter((r) => r.status === 'SENT').length,
+      cancelled_count: results.filter((r) => r.status === 'CANCELLED').length,
+      deferred_count: results.filter((r) => r.status === 'DEFERRED').length,
       failed_count: results.filter((r) => r.status === 'FAILED').length,
       results,
     });
@@ -124,4 +194,3 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   return POST(request);
 }
-

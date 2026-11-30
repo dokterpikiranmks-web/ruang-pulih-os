@@ -158,8 +158,16 @@ Sampai jumpa di Ruang Pulih Makassar!`;
       },
     ];
 
-    // H_MINUS_1 (only if in future)
-    if (new Date(triggers.hMinus1).getTime() > nowMs) {
+    // H_MINUS_1 (only if in future AND not same-day Hari-H in WITA)
+    const apptParts = getWITAParts(newStartDate);
+    const nowParts = getWITAParts(nowMs);
+    const isSameDayWITA =
+      apptParts.year === nowParts.year &&
+      apptParts.month === nowParts.month &&
+      apptParts.day === nowParts.day;
+
+    const hMinus1Ms = new Date(triggers.hMinus1).getTime();
+    if (!isSameDayWITA && hMinus1Ms > nowMs) {
       newWaQueue.push({
         appointment_id: payload.appointment_id,
         patient_id: patient.id,
@@ -171,8 +179,10 @@ Sampai jumpa di Ruang Pulih Makassar!`;
       });
     }
 
-    // H_MINUS_2H (only if in future)
-    if (new Date(triggers.hMinus2h).getTime() > nowMs) {
+    // H_MINUS_2H (only if in future AND at least 30 minutes before slot_start)
+    const hMinus2hMs = new Date(triggers.hMinus2h).getTime();
+    const diffMinutesToSlot = (newStartDate.getTime() - nowMs) / 60000;
+    if (hMinus2hMs > nowMs && diffMinutesToSlot > 30) {
       newWaQueue.push({
         appointment_id: payload.appointment_id,
         patient_id: patient.id,

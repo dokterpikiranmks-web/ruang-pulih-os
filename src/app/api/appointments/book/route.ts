@@ -266,9 +266,16 @@ Sampai jumpa di Ruang Pulih Makassar!`;
       },
     ];
 
-    // Queue Message 2: H_MINUS_1 (only if scheduled_for is in the future)
+    // Queue Message 2: H_MINUS_1 (only if scheduled_for is in the future AND not same-day Hari-H in WITA)
+    const apptParts = getWITAParts(slotStartDate);
+    const nowParts = getWITAParts(nowMs);
+    const isSameDayWITA =
+      apptParts.year === nowParts.year &&
+      apptParts.month === nowParts.month &&
+      apptParts.day === nowParts.day;
+
     const hMinus1Ms = new Date(triggers.hMinus1).getTime();
-    if (hMinus1Ms > nowMs) {
+    if (!isSameDayWITA && hMinus1Ms > nowMs) {
       const hMinus1Body = `Halo *${payload.full_name}*, kami ingin mengingatkan jadwal terapi Anda di Ruang Pulih Makassar besok:
 
 📅 *Waktu:* Besok pukul ${formattedTime}
@@ -287,9 +294,10 @@ Mohon pastikan kehadiran Anda tepat waktu. Jika berhalangan hadir atau ingin men
       });
     }
 
-    // Queue Message 3: H_MINUS_2H (only if scheduled_for is in the future)
+    // Queue Message 3: H_MINUS_2H (only if scheduled_for is in future AND at least 30 minutes before slot_start)
     const hMinus2hMs = new Date(triggers.hMinus2h).getTime();
-    if (hMinus2hMs > nowMs) {
+    const diffMinutesToSlot = (slotStartDate.getTime() - nowMs) / 60000;
+    if (hMinus2hMs > nowMs && diffMinutesToSlot > 30) {
       const hMinus2hBody = `Halo *${payload.full_name}*, pengingat keberangkatan: Sesi terapi Anda di Ruang Pulih Makassar akan dimulai dalam 2 jam (pukul ${formattedTime}).
 
 Ruangan dan terapis kami di Jl. Batua Raya 10B No. 9 Makassar telah siap menyambut Anda. Hati-hati di jalan!`;

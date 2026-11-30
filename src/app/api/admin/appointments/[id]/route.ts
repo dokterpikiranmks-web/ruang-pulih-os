@@ -162,12 +162,25 @@ export async function PATCH(
       );
     }
 
-    // 6. Handle Cancellation: cancel all PENDING queue items
-    if (updateData.status === 'CANCELLED') {
+    // 6. Handle Cancellation & Completion: cancel pending queue items
+    if (updateData.status === 'CANCELLED' || updateData.status === 'NO_SHOW') {
       await admin
         .from('wa_queue')
-        .update({ status: 'CANCELLED' })
+        .update({
+          status: 'CANCELLED',
+          last_error: `Appointment berstatus ${updateData.status}. Antrean WA dibatalkan.`,
+        })
         .eq('appointment_id', appointmentId)
+        .eq('status', 'PENDING');
+    } else if (updateData.status === 'COMPLETED') {
+      await admin
+        .from('wa_queue')
+        .update({
+          status: 'CANCELLED',
+          last_error: 'Appointment telah COMPLETED. Reminder pra-kunjungan dibatalkan.',
+        })
+        .eq('appointment_id', appointmentId)
+        .in('trigger_type', ['H_MINUS_1', 'H_MINUS_2H'])
         .eq('status', 'PENDING');
     }
 
@@ -225,8 +238,15 @@ Sampai jumpa di Ruang Pulih Makassar!`;
           },
         ];
 
+        const apptParts = getWITAParts(slotStartDate);
+        const nowParts = getWITAParts(nowMs);
+        const isSameDayWITA =
+          apptParts.year === nowParts.year &&
+          apptParts.month === nowParts.month &&
+          apptParts.day === nowParts.day;
+
         const hMinus1Ms = new Date(triggers.hMinus1).getTime();
-        if (hMinus1Ms > nowMs) {
+        if (!isSameDayWITA && hMinus1Ms > nowMs) {
           const hMinus1Body = `Halo *${patient.full_name}*, pengingat jadwal terapi Anda di Ruang Pulih Makassar besok:
 
 📅 *Waktu:* Besok pukul ${formattedTime}
@@ -246,7 +266,8 @@ Mohon konfirmasi kehadiran Anda. Terima kasih!`;
         }
 
         const hMinus2hMs = new Date(triggers.hMinus2h).getTime();
-        if (hMinus2hMs > nowMs) {
+        const diffMinutesToSlot = (slotStartDate.getTime() - nowMs) / 60000;
+        if (hMinus2hMs > nowMs && diffMinutesToSlot > 30) {
           const hMinus2hBody = `Halo *${patient.full_name}*, 2 jam lagi sesi terapi Anda di Ruang Pulih Makassar akan dimulai:
 
 ⏰ *Waktu:* Hari ini pukul ${formattedTime}

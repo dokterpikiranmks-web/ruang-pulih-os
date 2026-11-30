@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 const UpdateStatusSchema = z.object({
   appointment_id: z.string().uuid('ID Reservasi tidak valid'),
-  status: z.enum(['BOOKED', 'CONFIRMED', 'COMPLETED', 'NO_SHOW', 'RESCHEDULED']),
+  status: z.enum(['BOOKED', 'CONFIRMED', 'COMPLETED', 'NO_SHOW', 'RESCHEDULED', 'CANCELLED']),
   amount_paid_idr: z.number().int().min(0).optional().default(0),
 });
 
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
 
     // 2. Update status and payment
     const updateData: {
-      status: 'BOOKED' | 'CONFIRMED' | 'COMPLETED' | 'NO_SHOW' | 'RESCHEDULED';
+      status: 'BOOKED' | 'CONFIRMED' | 'COMPLETED' | 'NO_SHOW' | 'RESCHEDULED' | 'CANCELLED';
       amount_paid_idr?: number;
     } = {
       status: payload.status,
@@ -143,13 +143,27 @@ Semoga proses pemulihan Anda terus berjalan lancar dan semakin nyaman!`;
           retry_count: 0,
         },
       ]);
-    }
 
-    // 4. Logic when status becomes NO_SHOW -> Cancel all pending WA messages for this appointment
-    if (payload.status === 'NO_SHOW') {
+      // Cancel any remaining pre-visit reminders (H_MINUS_1, H_MINUS_2H) so they can never be sent after completion
       await admin
         .from('wa_queue')
-        .update({ status: 'CANCELLED' })
+        .update({
+          status: 'CANCELLED',
+          last_error: 'Appointment telah COMPLETED. Reminder pra-kunjungan dibatalkan.',
+        })
+        .eq('appointment_id', payload.appointment_id)
+        .in('trigger_type', ['H_MINUS_1', 'H_MINUS_2H'])
+        .eq('status', 'PENDING');
+    }
+
+    // 4. Logic when status becomes NO_SHOW or CANCELLED -> Cancel all pending WA messages for this appointment
+    if (payload.status === 'NO_SHOW' || payload.status === 'CANCELLED') {
+      await admin
+        .from('wa_queue')
+        .update({
+          status: 'CANCELLED',
+          last_error: `Appointment berstatus ${payload.status}. Seluruh antrean WA dibatalkan.`,
+        })
         .eq('appointment_id', payload.appointment_id)
         .eq('status', 'PENDING');
     }

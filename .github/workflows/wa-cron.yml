@@ -2,14 +2,19 @@ name: WhatsApp Automation Worker Cron
 
 on:
   schedule:
-    # Run every 15 minutes, 24/7
-    - cron: '*/15 * * * *'
+    # 1. Operasional Presisi WITA (07:00 - 21:45 WITA = 23:00 - 13:45 UTC)
+    # Dijalankan setiap 15 menit agar tepat menembak jendela H-2 jam (08:00, 14:00, 17:00 WITA)
+    # dan H-1 (19:00 WITA)
+    - cron: '*/15 0-13,23 * * *'
+    # 2. Housekeeping / Non-operasional malam (22:00 - 06:00 WITA = 14:00 - 22:00 UTC)
+    # Dijalankan setiap 1 jam sekali
+    - cron: '0 14-22 * * *'
   workflow_dispatch:
-    # Allows manual trigger anytime from GitHub Actions tab
+    # Memungkinkan trigger manual kapan pun dari tab Actions di GitHub
 
 jobs:
   process-wa-queue:
-    name: Process Ruang Pulih WA Queue
+    name: Process Ruang Pulih WA Queue (Presisi WITA)
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -17,7 +22,7 @@ jobs:
       - name: Trigger WA Queue Processing Worker
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          RAW_APP_URL: ${{ secrets.APP_URL || secrets.NEXT_PUBLIC_APP_URL || 'https://ruang-pulih-os.vercel.app' }}
+          RAW_APP_URL: ${{ secrets.APP_URL || secrets.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com' }}
         run: |
           echo "Triggering Ruang Pulih WhatsApp Queue Processing Worker..."
 
@@ -26,7 +31,7 @@ jobs:
             exit 1
           fi
 
-          # Strip trailing slash to guarantee no double slash (//api/cron/...)
+          # Strip trailing slash to guarantee clean URL (//api/cron/...)
           BASE_URL="${RAW_APP_URL%/}"
           TARGET_ENDPOINT="${BASE_URL}/api/cron/process-wa-queue"
           echo "Target Endpoint: ${TARGET_ENDPOINT}"

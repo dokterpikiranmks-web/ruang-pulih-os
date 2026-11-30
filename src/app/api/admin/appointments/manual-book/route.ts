@@ -245,8 +245,15 @@ Sampai jumpa di Ruang Pulih Makassar!`;
         },
       ];
 
+      const apptParts = getWITAParts(slotStartDate);
+      const nowParts = getWITAParts(nowMs);
+      const isSameDayWITA =
+        apptParts.year === nowParts.year &&
+        apptParts.month === nowParts.month &&
+        apptParts.day === nowParts.day;
+
       const hMinus1Ms = new Date(triggers.hMinus1).getTime();
-      if (hMinus1Ms > nowMs) {
+      if (!isSameDayWITA && hMinus1Ms > nowMs) {
         const hMinus1Body = `Halo *${payload.full_name}*, kami ingin mengingatkan jadwal terapi Anda di Ruang Pulih Makassar besok:
 
 📅 *Waktu:* Besok pukul ${formattedTime}
@@ -266,7 +273,8 @@ Mohon pastikan kehadiran Anda tepat waktu. Jika berhalangan hadir atau ingin men
       }
 
       const hMinus2hMs = new Date(triggers.hMinus2h).getTime();
-      if (hMinus2hMs > nowMs) {
+      const diffMinutesToSlot = (slotStartDate.getTime() - nowMs) / 60000;
+      if (hMinus2hMs > nowMs && diffMinutesToSlot > 30) {
         const hMinus2hBody = `Halo *${payload.full_name}*, 2 jam lagi sesi terapi Anda di Ruang Pulih Makassar akan dimulai:
 
 ⏰ *Waktu:* Hari ini pukul ${formattedTime}
