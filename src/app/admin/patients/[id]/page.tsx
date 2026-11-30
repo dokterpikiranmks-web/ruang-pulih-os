@@ -21,10 +21,13 @@ import {
   TrendingDown,
   ExternalLink,
   Check,
+  Plus,
+  Pencil,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
 import type { ClinicalConsensusOutput } from '@/lib/agents/types';
+import ManualIntakeModal from '@/components/admin/ManualIntakeModal';
 
 interface ProgressLogRecord {
   id: string;
@@ -85,6 +88,32 @@ export default function PatientExaminationRoomPage({
   const [publishSuccessNotice, setPublishSuccessNotice] = useState<string | null>(null);
 
   const [copiedLink, setCopiedLink] = useState(false);
+  const [isManualIntakeOpen, setIsManualIntakeOpen] = useState(false);
+
+  const handleManualIntakeSuccess = (updatedData: {
+    confidence_score: number;
+    intake: any;
+    package_type?: string;
+  }) => {
+    setConfidenceScore(updatedData.confidence_score || 85);
+    if (updatedData.intake) {
+      setIntake((prev: any) => ({
+        ...prev,
+        ...updatedData.intake,
+        atm_timeline_json: {
+          ...(prev?.atm_timeline_json || {}),
+          clinical_intake: updatedData.intake.atm_timeline_json?.clinical_intake,
+        },
+      }));
+    }
+    if (updatedData.package_type) {
+      setAppointment((prev: any) => ({
+        ...prev,
+        package_type: updatedData.package_type,
+      }));
+    }
+    fetchPatientData();
+  };
 
   const fetchPatientData = useCallback(async () => {
     setIsLoading(true);
@@ -364,10 +393,40 @@ export default function PatientExaminationRoomPage({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* LEFT: Data Pasien Lapisan 1 & 2 */}
           <div className="rounded-2xl border border-klinik-border bg-white p-6 shadow-xs space-y-4">
-            <h3 className="text-sm font-bold text-klinik-primary flex items-center gap-2">
-              <FileText className="h-4 w-4 text-klinik-gold" />
-              <span>Data Triage & Pra-Pemeriksaan (Lapisan 1 & 2)</span>
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+              <h3 className="text-sm font-bold text-klinik-primary flex items-center gap-2">
+                <FileText className="h-4 w-4 text-klinik-gold" />
+                <span>Data Triage & Pra-Pemeriksaan (Lapisan 1 & 2)</span>
+              </h3>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!appointment?.id) {
+                    alert('Data reservasi pasien belum siap atau tidak ditemukan.');
+                    return;
+                  }
+                  setIsManualIntakeOpen(true);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition shadow-xs active:scale-95 ${
+                  intake?.atm_timeline_json?.clinical_intake
+                    ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-700 ring-2 ring-emerald-500/30'
+                }`}
+              >
+                {intake?.atm_timeline_json?.clinical_intake ? (
+                  <>
+                    <Pencil className="h-3.5 w-3.5 text-emerald-700" />
+                    <span>Edit Data Kuesioner</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-3.5 w-3.5 text-white" />
+                    <span>+ Isi Kuesioner Pasien (Manual Klinik)</span>
+                  </>
+                )}
+              </button>
+            </div>
 
             {/* Triage Summary */}
             <div className="rounded-xl bg-gray-50 p-3 text-xs space-y-1">
@@ -1042,6 +1101,19 @@ export default function PatientExaminationRoomPage({
               )}
             </button>
           </div>
+        )}
+
+        {/* Manual 6-Dimension Clinical Intake Modal */}
+        {appointment?.id && (
+          <ManualIntakeModal
+            isOpen={isManualIntakeOpen}
+            onClose={() => setIsManualIntakeOpen(false)}
+            appointmentId={appointment.id}
+            patientName={patient?.full_name}
+            initialIntake={intake}
+            initialPackage={appointment?.package_type}
+            onSuccess={handleManualIntakeSuccess}
+          />
         )}
       </div>
     </div>

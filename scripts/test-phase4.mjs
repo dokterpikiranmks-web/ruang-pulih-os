@@ -468,6 +468,29 @@ assert(
   'Endpoint admin PATCH /api/admin/appointments/[id]/intake tersedia'
 );
 
+// 5. Verifikasi Keberadaan Komponen Form Manual Intake Admin
+assert(
+  fs.existsSync(path.resolve(rootDir, 'src/components/admin/ManualIntakeModal.tsx')),
+  'Komponen ManualIntakeModal tersedia di src/components/admin/ManualIntakeModal.tsx'
+);
+
+// 6. Verifikasi Format Pesan WhatsApp Berlabel Sumber Website Jelas
+const stickyContent = fs.readFileSync(path.resolve(rootDir, 'src/components/funnel/StickyMobileActionBar.tsx'), 'utf8');
+const slotFormContent = fs.readFileSync(path.resolve(rootDir, 'src/components/funnel/SlotBookingForm.tsx'), 'utf8');
+
+assert(
+  pageContent.includes('[Sumber: Website | Ref:'),
+  'Pesan WhatsApp Header memuat penanda sumber: [Sumber: Website | Ref:'
+);
+assert(
+  stickyContent.includes('[Sumber: Website | Ref:'),
+  'Pesan WhatsApp StickyMobileActionBar memuat penanda sumber: [Sumber: Website | Ref:'
+);
+assert(
+  slotFormContent.includes('[Sumber: Website | Ref:'),
+  'Pesan WhatsApp Bantuan SlotBookingForm memuat penanda sumber: [Sumber: Website | Ref:'
+);
+
 // -----------------------------------------------------------------------------
 // REKAPITULASI HASIL TEST GATE FASE 4
 // -----------------------------------------------------------------------------

@@ -5,6 +5,9 @@ import { createAdminClient } from '@/lib/supabase/server';
 export const dynamic = 'force-dynamic';
 
 const AdminIntakeSchema = z.object({
+  package_type: z
+    .enum(['SINGLE_150K', 'PACKAGE_3X_400K', 'SINGLE_SESSION', 'PACKAGE_3_SESSIONS'])
+    .optional(),
   clinical_intake: z
     .object({
       sifat_rasa_waktu: z.array(z.string()).default([]),
@@ -142,6 +145,13 @@ export async function PATCH(
       hasRedFlag = redFlagList.length > 0;
     }
 
+    // Calculate dynamic confidence score (85% for complete Layer 2 intake, 95% if Layer 3 vitals already present)
+    const hasVitalsRecorded = Boolean(
+      (existingIntake?.practitioner_vitals_json && (existingIntake.practitioner_vitals_json as any).blood_pressure) ||
+      payload.additional_vitals?.blood_pressure
+    );
+    const confidenceScore = hasVitalsRecorded ? 95 : 85;
+
     if (existingIntake) {
       await admin
         .from('patient_intakes')
@@ -154,7 +164,7 @@ export async function PATCH(
           practitioner_notes: payload.practitioner_notes || existingIntake.practitioner_notes,
           has_red_flag: hasRedFlag,
           red_flag_checklist: redFlagList,
-          confidence_score: 90,
+          confidence_score: confidenceScore,
           updated_at: new Date().toISOString(),
         })
         .eq('id', existingIntake.id);
@@ -169,25 +179,47 @@ export async function PATCH(
         practitioner_notes: payload.practitioner_notes,
         has_red_flag: hasRedFlag,
         red_flag_checklist: redFlagList,
-        confidence_score: 90,
+        confidence_score: confidenceScore,
       });
     }
 
-    // 3. Update appointment notes with intake status
+    // 3. Update appointment notes & package_type (if provided)
     const intakeTag = '[Intake AI Lengkap (Diperbarui Praktisi)]';
     const currentNotes = appointment.notes || '';
     const updatedNotes = currentNotes.includes('[Intake AI')
       ? currentNotes
       : currentNotes ? `${currentNotes}\n${intakeTag}` : intakeTag;
 
+    const apptUpdate: {
+      notes?: string;
+      package_type?: 'SINGLE_150K' | 'PACKAGE_3X_400K';
+    } = { notes: updatedNotes };
+    if (payload.package_type) {
+      apptUpdate.package_type =
+        payload.package_type === 'PACKAGE_3_SESSIONS' || payload.package_type === 'PACKAGE_3X_400K'
+          ? 'PACKAGE_3X_400K'
+          : 'SINGLE_150K';
+    }
+
     await admin
       .from('appointments')
-      .update({ notes: updatedNotes })
+      .update(apptUpdate)
       .eq('id', appointment.id);
 
     return NextResponse.json({
       success: true,
       message: 'Data intake dan catatan praktisi berhasil diperbarui.',
+      confidence_score: confidenceScore,
+      intake: {
+        atm_timeline_json: updatedAtm,
+        lifestyle_json: updatedLifestyle,
+        autonomic_mindbody_json: updatedAutonomic,
+        somatic_pain_map: updatedSomatic,
+        practitioner_vitals_json: updatedVitals,
+        has_red_flag: hasRedFlag,
+        red_flag_checklist: redFlagList,
+        confidence_score: confidenceScore,
+      },
     });
   } catch (err) {
     if (err instanceof z.ZodError) {

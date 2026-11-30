@@ -26,7 +26,7 @@ export default function StickyMobileActionBar({
     const refCode = utm.utm_content || utm.utm_campaign || utm.utm_source || 'web_direct';
 
     // 3. Compose friendly automatic WhatsApp message
-    const message = `Halo Ruang Pulih Makassar, saya ingin tanya / daftar jadwal terapi (Tarif Rp 150.000). [Ref: ${refCode}]`;
+    const message = `Halo Admin Ruang Pulih, saya melihat info dari Website Ruang Pulih Makassar dan ingin tanya/daftar sesi Totok Saraf.\n\n[Sumber: Website | Ref: ${refCode}]`;
     const waUrl = `https://wa.me/62811443327?text=${encodeURIComponent(message)}`;
 
     window.open(waUrl, '_blank', 'noopener,noreferrer');

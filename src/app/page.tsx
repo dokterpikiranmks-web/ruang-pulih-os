@@ -215,7 +215,7 @@ export default function Home() {
                 );
                 const utm = getStoredUTM();
                 const refCode = utm.utm_content || utm.utm_campaign || utm.utm_source || 'web_direct';
-                const msg = `Halo Admin Ruang Pulih Makassar, saya ingin tanya / konsultasi jadwal terapi. [Ref: ${refCode}]`;
+                const msg = `Halo Admin Ruang Pulih, saya melihat info dari Website Ruang Pulih Makassar dan ingin tanya/daftar sesi Totok Saraf.\n\n[Sumber: Website | Ref: ${refCode}]`;
                 window.open(`https://wa.me/62811443327?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
               }}
               className="flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-white font-bold text-xs sm:text-sm shadow-sm hover:bg-emerald-700 active:scale-95 transition"

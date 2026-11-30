@@ -118,13 +118,13 @@ export default function SlotBookingForm({
 
   const handleWaHelpClick = () => {
     const utm = getStoredUTM();
-    const refTag = utm.utm_content ? ` [Ref: ${utm.utm_content}]` : '';
+    const refCode = utm.utm_content || utm.utm_campaign || utm.utm_source || 'web_direct';
     trackPixelEvent('Lead', {
       content_name: 'wa_express_web',
       status: 'booking_help',
     });
-    const text = encodeURIComponent(`Halo Admin Ruang Pulih Makassar, saya ingin konsultasi dan dibantu memilih jadwal terapi.${refTag}`);
-    window.open(`https://wa.me/62811443327?text=${text}`, '_blank');
+    const text = `Halo Admin Ruang Pulih, saya melihat info dari Website Ruang Pulih Makassar dan ingin dibantu memilih jadwal sesi Totok Saraf.\n\n[Sumber: Website | Ref: ${refCode}]`;
+    window.open(`https://wa.me/62811443327?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
