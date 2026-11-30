@@ -268,7 +268,18 @@ export default function PatientExaminationRoomPage({
         }),
       });
 
-      const data = await res.json();
+      const text = await res.text();
+      let data: any;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(
+          res.status === 504 || res.status === 502
+            ? `Waktu pemrosesan server habis (${res.status} Gateway Timeout). Silakan klik ulang untuk menggunakan jalur cepat.`
+            : `Respon server tidak valid (${res.status}): ${text.slice(0, 100)}`
+        );
+      }
+
       if (!res.ok) throw new Error(data.error || 'Gagal menjalankan Dewan Pakar AI.');
 
       setProtocolId(data.protocol_id);

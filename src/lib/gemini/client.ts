@@ -529,11 +529,20 @@ export async function callGeminiJSON<T>(
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent?key=${apiKey}`;
 
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000); // 12-second strict abort per candidate
+
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       if (!response.ok) {
         const errStatus = response.status;
@@ -577,13 +586,13 @@ export async function callGeminiJSON<T>(
         validatedData = cleanAndParseJSON(candidateText, options.schema);
       } catch (validationErr) {
         // Schema validation or JSON parsing failed on this prompt.
-        // DO NOT mark model unhealthy/cooldown because the HTTP model is fully functional.
-        // DO NOT loop through other candidates; the issue is prompt/schema formatting.
-        console.error(
+        // Try next candidate model to see if another model adheres better to the schema before giving up
+        console.warn(
           `[Gemini Client] Model ${candidateModel} responded 200 OK but JSON schema validation failed:`,
           (validationErr as Error).message
         );
-        throw validationErr;
+        skippedModels.push(`${candidateModel} (schema validation error)`);
+        continue;
       }
 
       // Calculate tokens & IDR cost
@@ -617,14 +626,6 @@ export async function callGeminiJSON<T>(
         },
       };
     } catch (err) {
-      // If the error was already our schema validation error rethrown above, do not mark unhealthy or loop
-      if (
-        (err as Error).message?.includes('AI JSON output failed schema validation') ||
-        (err as Error).message?.includes('Failed to parse AI output as JSON')
-      ) {
-        throw err;
-      }
-
       markModelUnhealthy(candidateModel);
       skippedModels.push(`${candidateModel} (${(err as Error).message})`);
       console.warn(`[Gemini Client] Model ${candidateModel} threw network/runtime exception:`, err);

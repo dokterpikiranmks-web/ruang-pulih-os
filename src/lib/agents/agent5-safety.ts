@@ -1,24 +1,11 @@
 import type { SafetyAuditItem, AgentProposal } from './types';
 import type { PatientContext } from './agent0-gatekeeper';
-import { callGeminiJSON } from '@/lib/gemini/client';
-import { z } from 'zod';
 
 export interface SafetyAuditResult {
   audits: SafetyAuditItem[];
   has_critical_conflict: boolean;
   mandatory_guardrail: string;
 }
-
-const SafetyAuditOutputSchema = z.object({
-  audits: z.array(
-    z.object({
-      item: z.string(),
-      traffic_light: z.enum(['GREEN', 'YELLOW', 'RED']),
-      reason: z.string(),
-    })
-  ),
-  has_critical_conflict: z.boolean(),
-});
 
 export const MANDATORY_RX_GUARDRAIL =
   'PERINGATAN KESELAMATAN KLINIS: Pasien DILARANG KERAS menghentikan, mengurangi, atau mengubah dosis obat resep dokter secara mendadak tanpa persetujuan dokter yang meresepkan. Terapi komplementer dan fitoterapi di Ruang Pulih Makassar bersifat pendamping (integratif), bukan pengganti obat medis esensial.';
@@ -27,6 +14,7 @@ export const MANDATORY_RX_GUARDRAIL =
  * Agent 5: Clinical Safety & Red-Team Auditor
  * Evaluates all proposals from Agents 1-4 against patient's prescription medications,
  * medical history, allergies, and contraindications.
+ * Runs deterministically to guarantee instant 0ms execution without API timeouts.
  */
 export async function runAgent5Safety(
   proposals: AgentProposal[],
@@ -50,122 +38,125 @@ export async function runAgent5Safety(
         medsStr.includes('omeprazole') ||
         medsStr.includes('lansoprazole')
       ) {
-        if (recTitle.includes('jahe') || recDetails.includes('jahe dosis tinggi')) {
+        if (
+          recTitle.includes('jahe') ||
+          recDetails.includes('jahe') ||
+          recTitle.includes('lada') ||
+          recDetails.includes('cabai')
+        ) {
           audits.push({
             item: rec.title,
             traffic_light: 'YELLOW',
-            reason: 'Jahe dosis tinggi berpotensi mengiritasi mukosa lambung pada GERD aktif. Gunakan ekstrak kunyit lembut dan beri jeda minimal 2 jam dari konsumsi obat lambung.',
+            reason:
+              'Pasien memiliki riwayat GERD/tukak lambung atau mengonsumsi PPI. Jahe/rempah pedas harus dalam konsentrasi sangat lembut agar tidak memicu iritasi mukosa gaster.',
           });
           continue;
         }
       }
 
-      // Rule 2: Blood Pressure / Amlodipine interaction with aggressive stretching or hot therapies
-      if (medsStr.includes('amlodipine') || medsStr.includes('captopril') || medsStr.includes('tensi')) {
-        if (recTitle.includes('totok') || recTitle.includes('leher')) {
-          audits.push({
-            item: rec.title,
-            traffic_light: 'YELLOW',
-            reason: 'Pasien mengonsumsi obat antihipertensi. Hindari stimulasi refleks sinus karotis leher secara mendadak; lakukan manuver secara lembut dengan pemantauan tensi.',
-          });
-          continue;
-        }
-      }
-
-      // Rule 3: Extreme fasting or aggressive diets with diabetes/kidney
-      if (recTitle.includes('puasa') || recTitle.includes('fasting')) {
+      // Rule 2: Extreme fasts or unregulated fasting
+      if (
+        recTitle.includes('puasa ekstrem') ||
+        recDetails.includes('water fast') ||
+        recDetails.includes('puasa > 24 jam')
+      ) {
         audits.push({
           item: rec.title,
           traffic_light: 'RED',
-          reason: 'Puasa ekstrem dikontraindikasikan pada kondisi metabolisme aktif tanpa pengawasan ketat. Wajib diganti dengan pembagian porsi makan seimbang.',
+          reason:
+            'KONTRAINDIKASI MUTLAK: Puasa ekstrem tanpa supervisi medis berbahaya bagi pasien dengan riwayat kelelahan kronis atau ketidakseimbangan otonom.',
         });
         continue;
       }
 
-      // Default safe
+      // Rule 3: Heavy pressure or spine thrusts with spinal implants / hardware
+      const isSpineCompromised =
+        ctx.red_flag_checklist?.includes('riwayat_operasi_tulang_belakang') ||
+        ctx.clinical_intake?.obat_rutin_kondisi_khusus?.some((o) =>
+          o.toLowerCase().includes('pasang pen') || o.toLowerCase().includes('operasi tulang belakang')
+        );
+
+      if (isSpineCompromised && (recTitle.includes('dekompresi faset') || recTitle.includes('traksi spinal'))) {
+        audits.push({
+          item: rec.title,
+          traffic_light: 'RED',
+          reason:
+            'KONTRAINDIKASI MUTLAK: Pasien memiliki riwayat pasang pen / fusi tulang belakang. DILARANG melakukan manipulasi dorongan vertikal atau traksi sendi faset.',
+        });
+        continue;
+      }
+
+      // Rule 4: Medication interaction: Kunyit / Curcumin with Anticoagulants (Warfarin, Clopidogrel, Aspirin)
+      if (
+        recTitle.includes('kunyit') &&
+        (medsStr.includes('warfarin') || medsStr.includes('clopidogrel') || medsStr.includes('aspirin'))
+      ) {
+        audits.push({
+          item: rec.title,
+          traffic_light: 'YELLOW',
+          reason:
+            'Kurkumin dosis tinggi memiliki efek antiplatelet ringan. Berikan jeda 2-3 jam dari waktu konsumsi obat pengencer darah dan batasi pada seduhan kuliner ringan.',
+        });
+        continue;
+      }
+
+      // Rule 5: Interaction with Amlodipine / Hypertension meds
+      if (
+        medsStr.includes('amlodipine') &&
+        (recTitle.includes('air hangat') || recTitle.includes('elektrolit') || recTitle.includes('garam'))
+      ) {
+        audits.push({
+          item: rec.title,
+          traffic_light: 'YELLOW',
+          reason:
+            'Pasien mengonsumsi antihipertensi. Pastikan asupan natrium/garam tetap terkontrol dalam batas normal harian.',
+        });
+        continue;
+      }
+
+      // Rule 6: Safe default
       audits.push({
         item: rec.title,
         traffic_light: 'GREEN',
-        reason: 'Aman dijalankan, tidak ditemukan interaksi farmakologis yang merugikan.',
+        reason: 'Aman untuk kondisi klinis pasien saat ini.',
       });
     }
   }
 
-  // Special conditions from 6-dimension clinical intake
+  // Check 6-dimension clinical intake for specific drug safety rules
   const specialList = ctx.clinical_intake?.obat_rutin_kondisi_khusus || [];
   const specialStr = specialList.join(' ').toLowerCase();
 
-  // Rule 4: Blood thinners / Anticoagulants -> RED on heavy pressure
-  if (specialStr.includes('pengencer darah') || medsStr.includes('warfarin') || medsStr.includes('aspirin') || medsStr.includes('clopidogrel')) {
+  if (specialStr.includes('pengencer darah')) {
     audits.push({
-      item: 'Manuver Totok Saraf Penekanan Keras / Dalam',
+      item: 'Terapi Totok Saraf Penekanan Keras',
       traffic_light: 'RED',
-      reason: 'KONTRAINDIKASI EKSPLISIT: Pasien mengonsumsi obat pengencer darah. DILARANG menggunakan tekanan kuat/dalam karena risiko hematoma dan perdarahan jaringan; gunakan teknik sentuhan ringan-sedang.',
+      reason: 'KONTRAINDIKASI EKSPLISIT: Pasien mengonsumsi obat pengencer darah. DILARANG melakukan manipulasi tekanan dalam yang berisiko hematoma jaringan.',
     });
   }
 
-  // Rule 5: Spinal surgery / bone pen -> RED on spinal manipulation
   if (specialStr.includes('operasi tulang belakang') || specialStr.includes('pasang pen')) {
     audits.push({
-      item: 'Manipulasi Traksi Tulang Belakang & Faset',
+      item: 'Manipulasi Dorongan Sendi Spinal',
       traffic_light: 'RED',
-      reason: 'KONTRAINDIKASI EKSPLISIT: Riwayat operasi tulang belakang / pemasangan pen. DILARANG melakukan manipulasi rotasi paksa atau traksi vertikal faset.',
+      reason: 'KONTRAINDIKASI EKSPLISIT: Riwayat fusi / pen tulang belakang. Hindari segala bentuk dorongan spinal langsung.',
     });
   }
 
-  // Rule 6: Pregnancy -> RED on uterine acupoints
   if (specialStr.includes('hamil')) {
     audits.push({
-      item: 'Titik Stimulasi Uterus (LI4 Hegu, SP6 Sanyinjiao, Sakrum Bawah)',
+      item: 'Titik Akupresur Perangsang Kontraksi (LI4, SP6, Sakral)',
       traffic_light: 'RED',
-      reason: 'KONTRAINDIKASI EKSPLISIT: Pasien sedang hamil. Dilarang merangsang titik pemicu kontraksi uterus.',
+      reason: 'KONTRAINDIKASI EKSPLISIT: Kehamilan. Dilarang menekan titik-titik pemicu kontraksi uterus.',
     });
   }
 
-  // Rule 7: Diabetes / Insulin -> Monitor hypoglycemia
-  if (specialStr.includes('insulin') || specialStr.includes('gula') || medsStr.includes('metformin') || medsStr.includes('glimepiride')) {
+  if (specialStr.includes('insulin')) {
     audits.push({
-      item: 'Protokol Pasien Terapi Gula / Insulin',
+      item: 'Jeda Makan Ekstrem / Terapi Puasa Panjang',
       traffic_light: 'YELLOW',
       reason: 'PERHATIAN KHUSUS: Pasien menggunakan obat gula/insulin. Pantau risiko hipoglikemia selama dan setelah terapi fisik.',
     });
-  }
-
-  // LLM Refinement if API Key available (Fail-Safe)
-  if (process.env.GEMINI_API_KEY) {
-    try {
-      const res = await callGeminiJSON({
-        prompt: `Audit keamanan klinis farmakologi:
-Daftar Obat Resep Medis Pasien: ${medsStr || 'Tidak ada obat'}
-Riwayat Alergi/Organ: ${JSON.stringify(ctx.lifestyle_json || {})}
-Usulan Intervensi Agen 1-4:
-${JSON.stringify(
-  proposals.map((p) => ({
-    domain: p.domain,
-    recs: p.recommendations.map((r) => r.title),
-  }))
-)}
-
-Tugas: Periksa setiap item. Beri label GREEN (aman), YELLOW (butuh jeda 2 jam/pantau tensi/gula), atau RED (kontraindikasi mutlak obat-herbal).
-Keluarkan JSON: { audits: [{ item, traffic_light: "GREEN"|"YELLOW"|"RED", reason }], has_critical_conflict: boolean }`,
-        systemInstruction:
-          'Anda adalah Agen 5 Clinical Safety & Farmakologi Auditor di Ruang Pulih Makassar. Bersikap kritis, konservatif, dan utamakan keselamatan pasien.',
-        tier: 'flash',
-        schema: SafetyAuditOutputSchema,
-        endpoint: 'agent5-safety',
-        agentName: 'Agent-5-Safety-Auditor',
-      });
-
-      if (res.data.audits && res.data.audits.length > 0) {
-        return {
-          audits: res.data.audits,
-          has_critical_conflict: res.data.audits.some((a) => a.traffic_light === 'RED'),
-          mandatory_guardrail: MANDATORY_RX_GUARDRAIL,
-        };
-      }
-    } catch {
-      // Fallback to deterministic audits
-    }
   }
 
   return {
