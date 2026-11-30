@@ -74,11 +74,11 @@ export default function SlotBookingForm({
   const [isLoadingSlots, setIsLoadingSlots] = useState(false);
   const [slotsError, setSlotsError] = useState<string | null>(null);
 
-  // Form inputs
+  // Form inputs (with smart defaults to reduce mobile typing friction)
   const [fullName, setFullName] = useState('');
-  const [age, setAge] = useState('');
+  const [age, setAge] = useState('48');
   const [whatsapp, setWhatsapp] = useState('');
-  const [address, setAddress] = useState('');
+  const [address, setAddress] = useState('Makassar');
   const [complaintSummary, setComplaintSummary] = useState(initialComplaint || '');
 
   // Submission state
@@ -121,8 +121,8 @@ export default function SlotBookingForm({
       setFormError('Nama lengkap wajib diisi (minimal 2 huruf).');
       return;
     }
-    const ageNum = parseInt(age, 10);
-    if (!age || isNaN(ageNum) || ageNum < 10 || ageNum > 100) {
+    const ageNum = parseInt(age, 10) || 48;
+    if (isNaN(ageNum) || ageNum < 10 || ageNum > 100) {
       setFormError('Usia wajib diisi antara 10 s/d 100 tahun.');
       return;
     }
@@ -130,10 +130,7 @@ export default function SlotBookingForm({
       setFormError('Nomor WhatsApp aktif wajib diisi.');
       return;
     }
-    if (!address.trim() || address.trim().length < 3) {
-      setFormError('Alamat atau kecamatan di Makassar wajib diisi.');
-      return;
-    }
+    const finalAddress = address.trim() || 'Makassar';
 
     setIsSubmitting(true);
 
@@ -147,8 +144,8 @@ export default function SlotBookingForm({
           full_name: fullName.trim(),
           age: ageNum,
           whatsapp: whatsapp.trim(),
-          address: address.trim(),
-          complaint_summary: complaintSummary.trim() || 'Keluhan awal hasil kuis',
+          address: finalAddress,
+          complaint_summary: complaintSummary.trim() || initialComplaint || 'Keluhan awal terapi',
           package_type: packageType,
           slot_start: selectedSlot,
           disclaimer_accepted: true,
@@ -209,7 +206,7 @@ export default function SlotBookingForm({
             <Calendar className="h-4 w-4 text-klinik-gold" />
             <span>Pilih Hari & Tanggal</span>
           </label>
-          <div className="mt-2.5 grid grid-cols-4 gap-2 sm:grid-cols-7">
+          <div className="mt-2.5 grid grid-cols-4 gap-1.5 sm:grid-cols-7 sm:gap-2">
             {availableDates.map((item) => {
               const isSelected = selectedDate === item.dateStr;
               return (
@@ -217,13 +214,13 @@ export default function SlotBookingForm({
                   key={item.dateStr}
                   type="button"
                   onClick={() => setSelectedDate(item.dateStr)}
-                  className={`flex flex-col items-center justify-center rounded-xl border p-2.5 text-center transition-all ${
+                  className={`flex flex-col items-center justify-center rounded-xl border px-1 py-2 text-center transition-all sm:p-2.5 ${
                     isSelected
                       ? 'border-klinik-primary bg-klinik-primary text-white shadow-sm'
                       : 'border-klinik-border bg-white text-klinik-text hover:border-klinik-gold/60 hover:bg-klinik-bg'
                   }`}
                 >
-                  <span className={`text-[11px] font-bold ${isSelected ? 'text-klinik-gold' : 'text-gray-500'}`}>
+                  <span className={`text-[10px] sm:text-[11px] font-bold ${isSelected ? 'text-klinik-gold' : 'text-gray-500'}`}>
                     {item.label}
                   </span>
                   <span className="text-xs font-extrabold">{item.fullFormatted}</span>
@@ -316,7 +313,7 @@ export default function SlotBookingForm({
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Contoh: Ibu Hj. Fatimah / Bpk. Rudi"
-                className="w-full rounded-xl border border-klinik-border bg-white py-2.5 pl-10 pr-4 text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
+                className="w-full rounded-xl border border-klinik-border bg-white py-3 pl-10 pr-4 text-base sm:text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
               />
             </div>
           </div>
@@ -325,17 +322,16 @@ export default function SlotBookingForm({
             {/* Age */}
             <div>
               <label className="block text-xs font-semibold text-klinik-text">
-                Usia Pasien (Tahun) *
+                Usia Pasien (Tahun)
               </label>
               <input
                 type="number"
-                required
                 min={10}
                 max={100}
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
-                placeholder="Contoh: 52"
-                className="mt-1 w-full rounded-xl border border-klinik-border bg-white px-3.5 py-2.5 text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
+                placeholder="48"
+                className="mt-1 w-full rounded-xl border border-klinik-border bg-white px-3.5 py-3 text-base sm:text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
               />
             </div>
 
@@ -352,7 +348,7 @@ export default function SlotBookingForm({
                   value={whatsapp}
                   onChange={(e) => setWhatsapp(e.target.value)}
                   placeholder="0811xxxxxxx"
-                  className="w-full rounded-xl border border-klinik-border bg-white py-2.5 pl-10 pr-4 text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
+                  className="w-full rounded-xl border border-klinik-border bg-white py-3 pl-10 pr-4 text-base sm:text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
                 />
               </div>
               <p className="mt-1 text-[10px] text-gray-400">
@@ -364,17 +360,16 @@ export default function SlotBookingForm({
           {/* Address / Kecamatan */}
           <div>
             <label className="block text-xs font-semibold text-klinik-text">
-              Alamat / Kecamatan di Makassar *
+              Wilayah / Kecamatan di Makassar
             </label>
             <div className="relative mt-1">
               <MapPin className="absolute left-3.5 top-3.5 h-4 w-4 text-gray-400" />
               <input
                 type="text"
-                required
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                placeholder="Contoh: Panakkukang / Batua / Antang"
-                className="w-full rounded-xl border border-klinik-border bg-white py-2.5 pl-10 pr-4 text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
+                placeholder="Makassar / Panakkukang / Batua"
+                className="w-full rounded-xl border border-klinik-border bg-white py-3 pl-10 pr-4 text-base sm:text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
               />
             </div>
           </div>
@@ -391,7 +386,7 @@ export default function SlotBookingForm({
                 value={complaintSummary}
                 onChange={(e) => setComplaintSummary(e.target.value)}
                 placeholder="Misal: Sudah 3 bulan pinggang terasa menusuk saat ruku..."
-                className="w-full rounded-xl border border-klinik-border bg-white py-2.5 pl-10 pr-4 text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
+                className="w-full rounded-xl border border-klinik-border bg-white py-2.5 pl-10 pr-4 text-base sm:text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
               />
             </div>
           </div>

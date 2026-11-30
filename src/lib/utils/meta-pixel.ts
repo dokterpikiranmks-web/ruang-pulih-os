@@ -31,7 +31,6 @@ const SENSITIVE_VALUE_PATTERNS = [
   'blood',
   'patient',
   'phone',
-  'wa',
   'whatsapp',
   'address',
   'severity',
@@ -91,6 +90,8 @@ export function sanitizePixelParams(
         sanitized[key] = 'program_a';
       } else if (strVal === 'PACKAGE_3X_400K') {
         sanitized[key] = 'program_b';
+      } else if (strVal === 'wa_express_web') {
+        sanitized[key] = 'wa_express_web';
       } else {
         // Ensure no sensitive terms leak through custom content_name
         const containsSensitive = SENSITIVE_VALUE_PATTERNS.some((pattern) =>

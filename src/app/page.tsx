@@ -5,14 +5,40 @@ import TriageQuiz from '@/components/funnel/TriageQuiz';
 import TriageResult, { type TriageAnalysisData } from '@/components/funnel/TriageResult';
 import SlotBookingForm, { type BookingSuccessData } from '@/components/funnel/SlotBookingForm';
 import BookingSuccessTicket from '@/components/funnel/BookingSuccessTicket';
+import StickyMobileActionBar from '@/components/funnel/StickyMobileActionBar';
 import type { TriageInput } from '@/lib/triage/rules';
-import { Shield, MapPin, Phone } from 'lucide-react';
-import { captureAndStoreUTM, type UTMParams } from '@/lib/utils/utm';
+import { Shield, MapPin, Phone, Clock, Activity, CheckCircle, ChevronRight, HelpCircle } from 'lucide-react';
+import { captureAndStoreUTM, getStoredUTM, type UTMParams } from '@/lib/utils/utm';
+import { trackPixelEvent } from '@/lib/utils/meta-pixel';
 
-type FunnelStep = 'QUIZ' | 'ANALYSIS' | 'BOOKING' | 'SUCCESS';
+type FunnelStep = 'FAST_TRACK' | 'FULL_QUIZ' | 'ANALYSIS' | 'BOOKING' | 'SUCCESS';
+
+const QUICK_COMPLAINTS = [
+  {
+    id: 'saraf_pinggang',
+    title: 'Kebas, Kesemutan & Pinggang / Saraf Kejepit',
+    desc: 'Nyeri pinggang menjalar ke paha/kaki, telapak tebal, kebas, atau kesemutan.',
+    category: 'Kebas / Kesemutan Kaki-Tangan',
+    badge: 'Paling Sering Dikeluhkan',
+  },
+  {
+    id: 'tensi_gula_gerd',
+    title: 'Tensi Tinggi, Gula Darah, Dada Begah / GERD',
+    desc: 'Sirkulasi tersumbat, perut kembung, dada berdebar, cemas & susah rileks.',
+    category: 'GERD / Asam Lambung / Cemas',
+    badge: 'Regulasi Saraf Otonom',
+  },
+  {
+    id: 'leher_kronis',
+    title: 'Leher, Pundak Kaku & Keluhan Menahun Lainnya',
+    desc: 'Tengkuk tegang, kepala sering pusing/migrain, tidur tidak nyenyak, atau sendi kaku.',
+    category: 'Leher / Pundak / Migrain',
+    badge: 'Penguraian Ketegangan',
+  },
+];
 
 export default function Home() {
-  const [step, setStep] = useState<FunnelStep>('QUIZ');
+  const [step, setStep] = useState<FunnelStep>('FAST_TRACK');
   const [isLoadingAnalysis, setIsLoadingAnalysis] = useState(false);
 
   // Capture UTM parameters upon landing
@@ -24,15 +50,69 @@ export default function Home() {
   const [triageAnswers, setTriageAnswers] = useState<TriageInput | null>(null);
   const [analysisResult, setAnalysisResult] = useState<TriageAnalysisData | null>(null);
   const [leadId, setLeadId] = useState<string | null>(null);
-  const [selectedPackage, setSelectedPackage] = useState<'SINGLE_150K' | 'PACKAGE_3X_400K'>('PACKAGE_3X_400K');
+  const [selectedPackage, setSelectedPackage] = useState<'SINGLE_150K' | 'PACKAGE_3X_400K'>('SINGLE_150K');
   const [bookingResult, setBookingResult] = useState<BookingSuccessData | null>(null);
+  const [selectedComplaintLabel, setSelectedComplaintLabel] = useState<string>('');
 
-  // Handle Quiz Completion -> call /api/triage/analyze
-  const handleQuizComplete = async (
-    answers: TriageInput,
-    utm: UTMParams
-  ) => {
+  // 1-Tap Fast Track Complaint Selection (High-Conversion Mobile)
+  const handleQuickComplaintSelect = async (complaintCategory: string, complaintTitle: string) => {
+    // 1. Fire ViewContent event on explicit user action
+    trackPixelEvent(
+      'ViewContent',
+      {
+        content_name: 'triage_quiz',
+        content_category: 'consultation_quiz',
+      },
+      'viewcontent_triage_quiz'
+    );
+
+    setSelectedComplaintLabel(complaintTitle);
+    const answers: TriageInput = {
+      complaint_category: complaintCategory,
+      duration: '1 – 6 bulan',
+      prior_treatments: ['Belum pernah ditangani'],
+      disrupted_activity: 'Kerja / duduk lama tersiksa',
+      readiness_choice: 'Siap datang ke klinik & ikut proses bertahap',
+    };
     setTriageAnswers(answers);
+    setSelectedPackage('SINGLE_150K');
+    setStep('BOOKING');
+
+    // Asynchronously register lead into DB with UTM tracking
+    try {
+      const utm = getStoredUTM();
+      const res = await fetch('/api/triage/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          complaint_category: answers.complaint_category,
+          duration: answers.duration,
+          prior_treatments: answers.prior_treatments,
+          disrupted_activity: answers.disrupted_activity,
+          readiness_choice: answers.readiness_choice,
+          utm_source: utm.utm_source,
+          utm_medium: utm.utm_medium,
+          utm_campaign: utm.utm_campaign,
+          utm_content: utm.utm_content,
+          fbclid: utm.fbclid,
+        }),
+      });
+      const data = await res.json();
+      if (data.lead_id) {
+        setLeadId(data.lead_id);
+      }
+      if (data.analysis) {
+        setAnalysisResult(data.analysis);
+      }
+    } catch (err) {
+      console.warn('[Funnel] Fast-track background triage notice:', err);
+    }
+  };
+
+  // Handle Full Quiz Completion -> call /api/triage/analyze
+  const handleQuizComplete = async (answers: TriageInput, utm: UTMParams) => {
+    setTriageAnswers(answers);
+    setSelectedComplaintLabel(answers.complaint_category);
     setIsLoadingAnalysis(true);
 
     try {
@@ -60,11 +140,10 @@ export default function Home() {
 
       setLeadId(data.lead_id || null);
       setAnalysisResult(data.analysis);
-      setSelectedPackage(data.analysis.suggested_package || 'PACKAGE_3X_400K');
+      setSelectedPackage(data.analysis.suggested_package || 'SINGLE_150K');
       setStep('ANALYSIS');
     } catch (err) {
       console.error('[Funnel] Analysis error:', err);
-      // Fallback: Even if fetch fails completely, generate local evaluation
       setStep('ANALYSIS');
     } finally {
       setIsLoadingAnalysis(false);
@@ -81,15 +160,33 @@ export default function Home() {
   const handleBookingSuccess = (booking: BookingSuccessData) => {
     setBookingResult(booking);
     setStep('SUCCESS');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Scroll to booking flow from Sticky CTA
+  const scrollToBookingFlow = () => {
+    if (step === 'FAST_TRACK') {
+      const el = document.getElementById('fast-track-section');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth' });
+        return;
+      }
+    } else if (step === 'FULL_QUIZ') {
+      setStep('FAST_TRACK');
+    }
+    const target = document.getElementById('booking-container');
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth' });
+    }
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-klinik-bg text-klinik-text">
+    <div className="flex min-h-screen flex-col bg-klinik-bg text-klinik-text pb-20 md:pb-8">
       {/* Top Clinic Branding Bar */}
-      <header className="border-b border-klinik-border bg-white py-3.5 shadow-xs">
+      <header className="sticky top-0 z-40 border-b border-klinik-border bg-white/95 py-3 shadow-xs backdrop-blur-md">
         <div className="mx-auto flex max-w-4xl items-center justify-between px-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-klinik-primary text-white shadow-xs">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-klinik-primary text-white shadow-xs">
               <Shield className="h-5 w-5 text-klinik-gold" />
             </div>
             <div>
@@ -101,66 +198,253 @@ export default function Home() {
               </span>
             </div>
           </div>
-          <div className="hidden sm:flex items-center gap-4 text-xs font-semibold text-klinik-muted">
-            <span className="flex items-center gap-1">
+
+          <div className="flex items-center gap-2 sm:gap-4 text-xs font-semibold text-klinik-muted">
+            <span className="hidden sm:flex items-center gap-1">
               <MapPin className="h-3.5 w-3.5 text-klinik-gold" />
-              Jl. Batua Raya 10B No. 9, Makassar
+              Jl. Batua Raya 10B No. 9
             </span>
-            <span className="flex items-center gap-1 text-emerald-700">
-              <Phone className="h-3.5 w-3.5" />
-              0811-4433-27
-            </span>
+            <a
+              href="https://wa.me/62811443327"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-800 font-bold border border-emerald-200 hover:bg-emerald-100 transition"
+            >
+              <Phone className="h-3.5 w-3.5 text-emerald-600" />
+              <span>0811-4433-27</span>
+            </a>
           </div>
         </div>
       </header>
 
       {/* Main Funnel Container */}
-      <main className="flex-1 px-4 py-8 md:py-12">
-        {step === 'QUIZ' && (
-          <div className="space-y-6">
-            <div className="text-center max-w-xl mx-auto mb-2">
-              <span className="inline-block rounded-full bg-klinik-primary/10 px-3 py-1 text-xs font-bold text-klinik-primary uppercase tracking-wider">
-                Skrining Klinis Awal 45 Detik
-              </span>
-              <h1 className="mt-2 text-2xl font-black text-klinik-primary sm:text-3xl">
-                Cek Indikasi Titik Saraf & Pola Keluhan Tubuh Anda
-              </h1>
-              <p className="mt-2 text-xs leading-relaxed text-klinik-muted sm:text-sm">
-                Jawab 5 pertanyaan cepat tanpa mengetik untuk mengetahui perkiraan akar masalah dan rekomendasi sesi pemulihan bertahap.
-              </p>
+      <main className="flex-1 px-4 py-5 sm:py-8 md:py-10">
+        <div id="booking-container" className="mx-auto max-w-2xl">
+          {/* STEP 1: FAST TRACK (ABOVE THE FOLD CLARITY & 1-TAP COMPLAINT) */}
+          {step === 'FAST_TRACK' && (
+            <div className="space-y-6">
+              {/* 1. Above The Fold Clarity Hero */}
+              <section className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs sm:p-7">
+                <div className="text-center max-w-xl mx-auto">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-klinik-primary/10 px-3.5 py-1 text-xs font-black tracking-wide text-klinik-primary uppercase">
+                    <Shield className="h-3.5 w-3.5 text-klinik-gold" />
+                    <span>Terapi Privat 1-on-1 di Makassar</span>
+                  </span>
+
+                  <h1 className="mt-3 text-2xl font-black text-klinik-primary sm:text-3xl leading-snug">
+                    Ikhtiar Pemulihan Saraf Kejepit, Kebas & Ketegangan Tubuh
+                  </h1>
+
+                  <p className="mt-2 text-sm sm:text-base leading-relaxed text-gray-700">
+                    Kombinasi totok saraf terarah dan pemulihan sirkulasi alami. 1 pasien per sesi, tenang, higienis, dan tidak terburu-buru.
+                  </p>
+                </div>
+
+                {/* 3 Kotak Transparansi Instan (Tarif, Lokasi, 3 Sesi Privat) */}
+                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {/* Tarif Terbuka */}
+                  <div className="flex items-start gap-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-3.5">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white font-black text-sm">
+                      Rp
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                        Tarif Terbuka
+                      </div>
+                      <div className="text-base sm:text-lg font-black text-klinik-primary">
+                        Rp 150.000 <span className="text-xs font-normal text-gray-500">/ 60 mnt</span>
+                      </div>
+                      <div className="text-[11px] text-gray-600">
+                        Paket 3 Sesi: Rp 400.000
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Lokasi Praktik */}
+                  <div className="flex items-start gap-3 rounded-xl border border-amber-100 bg-amber-50/70 p-3.5">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-600 text-white">
+                      <MapPin className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+                        Lokasi Klinik
+                      </div>
+                      <div className="text-sm sm:text-base font-extrabold text-klinik-primary leading-tight mt-0.5">
+                        Jl. Batua Raya 10B No. 9
+                      </div>
+                      <div className="text-[11px] text-gray-600">
+                        Makassar (Panakkukang/Batua)
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 3 Sesi Privat Harian */}
+                  <div className="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50/70 p-3.5">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+                      <Clock className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-blue-900">
+                        3 Sesi Privat (WITA)
+                      </div>
+                      <div className="text-sm sm:text-base font-extrabold text-klinik-primary mt-0.5">
+                        10.00 • 16.00 • 19.00
+                      </div>
+                      <div className="text-[11px] text-gray-600">
+                        Pagi, Sore & Malam
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Disclaimer Singkat Kepatuhan Meta Ads */}
+                <div className="mt-4 border-t border-gray-100 pt-3 text-center">
+                  <p className="text-[11px] leading-relaxed text-gray-500">
+                    *Layanan terapi komplementer holistik sebagai ikhtiar pendukung pemulihan bertahap tanpa janji instan 100% sembuh. Hasil bervariasi sesuai kondisi tubuh & bukan pengganti tindakan medis darurat.
+                  </p>
+                </div>
+              </section>
+
+              {/* 2. 1-Tap Keluhan Selector (Pangkas Friksi Formulir) */}
+              <section id="fast-track-section" className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs sm:p-7">
+                <div className="text-center max-w-xl mx-auto">
+                  <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 uppercase tracking-wider">
+                    Langkah 1: Cukup 1 Tap
+                  </span>
+                  <h2 className="mt-2 text-xl sm:text-2xl font-black text-klinik-primary">
+                    Pilih Keluhan Tubuh yang Paling Mengganggu
+                  </h2>
+                  <p className="mt-1 text-xs sm:text-sm text-klinik-muted">
+                    Ketuk salah satu pilihan di bawah untuk langsung membuka slot jam terapi yang masih kosong:
+                  </p>
+                </div>
+
+                <div className="mt-5 space-y-3">
+                  {QUICK_COMPLAINTS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleQuickComplaintSelect(item.category, item.title)}
+                      className="group flex w-full items-start justify-between gap-3 rounded-2xl border-2 border-klinik-border bg-white p-4 text-left transition-all hover:border-klinik-primary hover:bg-emerald-50/40 active:scale-[0.99] shadow-xs"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-klinik-primary/10 text-klinik-primary group-hover:bg-klinik-primary group-hover:text-white transition">
+                          <Activity className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <div className="inline-block rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-gray-600 group-hover:bg-emerald-100 group-hover:text-emerald-800 transition">
+                            {item.badge}
+                          </div>
+                          <h3 className="mt-1 text-sm sm:text-base font-bold text-klinik-primary">
+                            {item.title}
+                          </h3>
+                          <p className="mt-0.5 text-xs text-klinik-muted leading-relaxed">
+                            {item.desc}
+                          </p>
+                        </div>
+                      </div>
+                      <ChevronRight className="h-5 w-5 shrink-0 text-gray-400 group-hover:text-klinik-primary group-hover:translate-x-0.5 transition mt-2" />
+                    </button>
+                  ))}
+                </div>
+
+                {/* Secondary Option: Skrining 5 Pertanyaan */}
+                <div className="mt-6 border-t border-gray-100 pt-4 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setStep('FULL_QUIZ')}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-klinik-muted hover:text-klinik-primary transition"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" />
+                    <span>Ingin skrining lengkap 5 pertanyaan? Klik di sini</span>
+                  </button>
+                </div>
+              </section>
             </div>
+          )}
 
-            <TriageQuiz
-              onComplete={handleQuizComplete}
-              isLoading={isLoadingAnalysis}
+          {/* STEP: FULL QUIZ (5 PERTANYAAN MENDALAM) */}
+          {step === 'FULL_QUIZ' && (
+            <div className="space-y-6">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setStep('FAST_TRACK')}
+                  className="text-xs text-klinik-primary underline hover:text-klinik-gold font-semibold"
+                >
+                  ← Kembali ke Pilih Cepat 1-Tap
+                </button>
+                <span className="text-xs text-klinik-muted font-medium">
+                  Skrining Klinis Mandiri
+                </span>
+              </div>
+
+              <TriageQuiz
+                onComplete={handleQuizComplete}
+                isLoading={isLoadingAnalysis}
+              />
+            </div>
+          )}
+
+          {/* STEP: ANALYSIS RESULT */}
+          {step === 'ANALYSIS' && analysisResult && (
+            <TriageResult
+              analysis={analysisResult}
+              onProceedToBooking={handleProceedToBooking}
             />
-          </div>
-        )}
+          )}
 
-        {step === 'ANALYSIS' && analysisResult && (
-          <TriageResult
-            analysis={analysisResult}
-            onProceedToBooking={handleProceedToBooking}
-          />
-        )}
+          {/* STEP: BOOKING FORM (PILIH TANGGAL & 3 SLOT JAM KOSONG) */}
+          {step === 'BOOKING' && (
+            <div className="space-y-4">
+              {selectedComplaintLabel && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs text-emerald-950 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <div>
+                      <span className="text-emerald-700 font-semibold">Keluhan Terpilih: </span>
+                      <strong>{selectedComplaintLabel}</strong>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep('FAST_TRACK')}
+                    className="text-[11px] text-klinik-primary font-bold underline shrink-0 ml-2"
+                  >
+                    Ubah
+                  </button>
+                </div>
+              )}
 
-        {step === 'BOOKING' && (
-          <SlotBookingForm
-            leadId={leadId}
-            packageType={selectedPackage}
-            initialComplaint={triageAnswers?.complaint_category || ''}
-            onSuccess={handleBookingSuccess}
-            onBack={() => setStep('ANALYSIS')}
-          />
-        )}
+              <SlotBookingForm
+                leadId={leadId}
+                packageType={selectedPackage}
+                initialComplaint={triageAnswers?.complaint_category || selectedComplaintLabel || ''}
+                onSuccess={handleBookingSuccess}
+                onBack={() => setStep('FAST_TRACK')}
+              />
+            </div>
+          )}
 
-        {step === 'SUCCESS' && bookingResult && (
-          <BookingSuccessTicket
-            booking={bookingResult}
-            onReset={() => setStep('QUIZ')}
-          />
-        )}
+          {/* STEP: BOOKING SUCCESS TICKET */}
+          {step === 'SUCCESS' && bookingResult && (
+            <BookingSuccessTicket
+              booking={bookingResult}
+              onReset={() => {
+                setStep('FAST_TRACK');
+                setSelectedComplaintLabel('');
+                setLeadId(null);
+                setAnalysisResult(null);
+              }}
+            />
+          )}
+        </div>
       </main>
+
+      {/* Sticky Mobile Action Bar (Penyelamat Drop-Off via WA & Booking Online) */}
+      {step !== 'SUCCESS' && (
+        <StickyMobileActionBar onSelectSchedule={scrollToBookingFlow} />
+      )}
 
       {/* Footer */}
       <footer className="mt-auto border-t border-klinik-border bg-white py-6 text-center text-xs text-klinik-muted">

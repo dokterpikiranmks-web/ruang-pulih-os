@@ -104,6 +104,10 @@ const allForbidden = {
 const cleanEmpty = sanitizePixelParams('Lead', allForbidden);
 assert(cleanEmpty === undefined, 'Payload yang hanya berisi parameter terlarang menghasilkan undefined');
 
+// 4. Parameter Lead WA Express Web (wa_express_web) valid dan privacy-safe
+const waExpressClean = sanitizePixelParams('Lead', { content_name: 'wa_express_web' });
+assert(waExpressClean !== undefined && waExpressClean.content_name === 'wa_express_web', 'content_name wa_express_web diizinkan tanpa tertukar kode generik');
+
 // -----------------------------------------------------------------------------
 // TEST SUITE 2: DEDUKLIKASI EVENT (ANTI-DOUBLE-FIRE DI REACT STRICT MODE)
 // -----------------------------------------------------------------------------

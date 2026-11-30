@@ -100,15 +100,6 @@ export default function TriageQuiz({ onComplete, isLoading }: TriageQuizProps) {
   useEffect(() => {
     const captured = captureAndStoreUTM();
     setUtm(captured);
-    // Track ViewContent when visitor starts the 5-click triage quiz
-    trackPixelEvent(
-      'ViewContent',
-      {
-        content_name: 'triage_quiz',
-        content_category: 'consultation_quiz',
-      },
-      'viewcontent_triage_quiz'
-    );
   }, []);
 
   const currentQ = QUESTIONS[currentStep];
