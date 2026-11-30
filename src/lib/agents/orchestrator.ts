@@ -14,10 +14,10 @@ export interface OrchestratorOptions {
 }
 
 /**
- * Master Clinical Orchestrator (6-Agent Clinical Consensus Engine)
+ * Master Clinical Orchestrator (Clinical Consensus Engine)
  * - Agent 0 (Gatekeeper): Short-circuit on red flags.
- * - Agents 1-4: Parallel execution via Promise.all().
- * - Agents 5-6: Circuit-breaker review loop with MAX_LOOPS = 3.
+ * - Agents 1-4: Fast parallel execution.
+ * - Agents 5-6: Safety audit + Synthesizer with generation_source tracking.
  */
 export async function runClinicalOrchestrator(
   ctx: PatientContext,
@@ -25,7 +25,6 @@ export async function runClinicalOrchestrator(
 ): Promise<ClinicalConsensusOutput> {
   const MAX_LOOPS = options.max_loops || 3;
   const initialConfidence = options.confidence_score || 88;
-  const modelUsed = options.model_name || 'gemini-flash-auto';
 
   // 1. AGENT 0: GATEKEEPER & RED FLAG CHECK
   const gatekeeperResult = await runAgent0Gatekeeper(ctx);
@@ -57,8 +56,10 @@ export async function runClinicalOrchestrator(
         'Mohon perhatian: Berdasarkan data gejala Anda, ada indikasi kondisi yang memerlukan pemeriksaan medis darurat terlebih dahulu sebelum menjalani terapi totok saraf. Harap segera periksakan diri ke IGD terdekat.',
       meta: {
         loops_executed: 0,
-        model_used: modelUsed,
+        model_used: 'agent0-gatekeeper-emergency',
         total_cost_idr: 0,
+        generation_source: 'LOCAL_FALLBACK',
+        fallback_reason: 'Emergency Red-Flag Short-Circuit',
       },
     };
   }
@@ -93,12 +94,10 @@ export async function runClinicalOrchestrator(
     hasCriticalConflict = safetyResult.has_critical_conflict;
 
     if (!hasCriticalConflict) {
-      // Loop resolved safely!
       break;
     }
 
     if (loopCount >= MAX_LOOPS) {
-      // CIRCUIT BREAKER TRIGGERED: Strip all RED items from proposals
       const redTitles = new Set(
         safetyAudits
           .filter((a) => a.traffic_light === 'RED')
@@ -116,7 +115,6 @@ export async function runClinicalOrchestrator(
       break;
     }
 
-    // Attempt revision in next loop by filtering problematic items
     const redTitles = new Set(
       safetyAudits
         .filter((a) => a.traffic_light === 'RED')
@@ -153,8 +151,10 @@ export async function runClinicalOrchestrator(
     patient_guide: synthesis.patient_guide,
     meta: {
       loops_executed: loopCount,
-      model_used: modelUsed,
+      model_used: synthesis.model_used,
       total_cost_idr: 0,
+      generation_source: synthesis.generation_source,
+      fallback_reason: synthesis.fallback_reason || null,
     },
   };
 }

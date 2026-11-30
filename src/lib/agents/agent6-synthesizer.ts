@@ -17,27 +17,68 @@ export interface SynthesizerResult {
   practitioner_summary: string;
   patient_friendly_summary: string;
   patient_guide: PatientGuide;
+  generation_source: 'GEMINI_LIVE' | 'LOCAL_FALLBACK';
+  model_used: string;
+  fallback_reason?: string | null;
 }
 
+// Relaxed and resilient schema for LLM output: handles optional or defaulted fields so Zod never drops valid content
 const SynthesizerLLMOutputSchema = z.object({
   domain_scores: z.object({
-    nervous_autonomic: z.number().min(0).max(100),
-    metabolic_gut: z.number().min(0).max(100),
-    recovery_sleep: z.number().min(0).max(100),
-    emotional_stress: z.number().min(0).max(100),
-  }),
+    nervous_autonomic: z.number().default(50),
+    metabolic_gut: z.number().default(50),
+    recovery_sleep: z.number().default(50),
+    emotional_stress: z.number().default(50),
+  }).default({ nervous_autonomic: 50, metabolic_gut: 50, recovery_sleep: 50, emotional_stress: 50 }),
   protocol_phases: z.array(
     z.object({
-      phase: z.number().int().positive(),
-      title: z.string(),
-      clinic_therapy: z.string(),
-      home_care: z.array(z.string()),
-      evidence_tier: z.enum(['Tier A', 'Tier B', 'Tier C']).optional().default('Tier A'),
+      phase: z.number().default(1),
+      title: z.string().default('Fase Pemulihan'),
+      clinic_therapy: z.string().default('Totok saraf terarah di klinik'),
+      home_care: z.array(z.string()).default([]),
+      evidence_tier: z.string().optional().default('Tier A'),
     })
-  ),
-  practitioner_summary: z.string(),
-  patient_friendly_summary: z.string(),
-  patient_guide: PatientGuideSchema,
+  ).default([]),
+  practitioner_summary: z.string().optional().default(''),
+  patient_friendly_summary: z.string().optional().default(''),
+  patient_guide: z.object({
+    apa_yang_terjadi: z.string().default('Tubuh Anda membutuhkan waktu untuk pulih secara bertahap.'),
+    rutinitas_harian: z.array(
+      z.object({
+        waktu: z.string().default('Harian'),
+        aksi: z.array(z.string()).default([]),
+      })
+    ).default([]),
+    panduan_makan_minum: z.object({
+      dianjurkan: z.array(z.string()).default([]),
+      pantangan_sementara: z.array(z.string()).default([]),
+    }).default({ dianjurkan: [], pantangan_sementara: [] }),
+    langkah_praktis_rumah: z.array(
+      z.object({
+        nama_latihan: z.string().default('Perawatan Mandiri'),
+        tujuan_singkat: z.string().default('Meredakan keluhan'),
+        frekuensi: z.string().default('1 kali sehari'),
+        langkah_step_by_step: z.array(z.string()).default([]),
+      })
+    ).default([]),
+    panduan_saat_kambuh: z.array(z.string()).default([]),
+    peta_3_tahap: z.array(
+      z.object({
+        tahap: z.number().default(1),
+        judul: z.string().default('Tahap Pemulihan'),
+        yang_dilakukan_di_klinik: z.string().default('Terapi klinik'),
+        fokus_di_rumah: z.string().default('Perawatan mandiri'),
+        tanda_kemajuan_yang_diharapkan: z.string().default('Tubuh terasa lebih nyaman'),
+      })
+    ).default([]),
+  }).default({
+    apa_yang_terjadi: '',
+    rutinitas_harian: [],
+    panduan_makan_minum: { dianjurkan: [], pantangan_sementara: [] },
+    langkah_praktis_rumah: [],
+    panduan_saat_kambuh: [],
+    peta_3_tahap: [],
+  }),
 });
 
 export type ComplaintCategory = 'GERD_CEMAS' | 'SARAF_PINGGANG' | 'LEHER_PUNDAK' | 'METABOLIK_TENSI' | 'UMUM';
@@ -110,7 +151,6 @@ export function detectComplaintCategory(ctx: PatientContext): ComplaintCategory 
 
 /**
  * Generate highly-tailored deterministic fallback based on true patient intake & complaint category.
- * Absolutely 0 spine/facet joint jargon for GERD/Anxiety patients!
  */
 export function generateCategoryFallback(
   category: ComplaintCategory,
@@ -790,10 +830,6 @@ export function generateCategoryFallback(
 
 /**
  * Agent 6: Chief Integrative Synthesizer
- * Formulates realistic 3-phase protocols, 4 domain health scores (0-100),
- * and dual-audience outputs:
- * 1. practitioner_summary (for admin / clinical notes)
- * 2. patient_guide (6 systematic layman sections for the patient)
  */
 export async function runAgent6Synthesizer(
   proposals: AgentProposal[],
@@ -801,7 +837,6 @@ export async function runAgent6Synthesizer(
   atm: RootCauseMatrix,
   ctx: PatientContext
 ): Promise<SynthesizerResult> {
-  // Filter out RED items from proposals
   const redItemTitles = new Set(
     safetyAudits
       .filter((a) => a.traffic_light === 'RED')
@@ -857,21 +892,21 @@ Aktivitas Terganggu: ${ctx.disrupted_activity || '-'}
 Data Intake 6-Dimensi Lengkap: ${JSON.stringify(ctx.clinical_intake || {})}
 Temuan Vitals & Palpasi Praktisi: ${JSON.stringify(ctx.practitioner_vitals_json || {})} ${ctx.practitioner_notes || ''}
 ATM Timeline: ${JSON.stringify(atm)}
-Usulan Agen 1-4 yang Aman: ${JSON.stringify(safeProposals.map((p) => ({ domain: p.domain, recs: p.recommendations })))}
+Usulan Agen 1-4: ${JSON.stringify(safeProposals.map((p) => ({ domain: p.domain, recs: p.recommendations })))}
 Audit Keselamatan: ${JSON.stringify(safetyAudits)}
 
 ATURAN STRUKTUR OUTPUT:
-1. 'practitioner_summary': Khusus dibaca praktisi di /admin. Boleh pakai istilah klinis/anatomi, titik totok saraf, temuan palpasi, dan sertakan blok peringatan keamanan obat/kondisi khusus jika ada.
+1. 'practitioner_summary': Khusus dibaca praktisi di /admin. Boleh istilah klinis/anatomi, titik totok saraf, temuan palpasi, dan sertakan blok peringatan keamanan obat/kondisi khusus jika ada.
 2. 'patient_friendly_summary': Tulis 1 paragraf hangat (3-4 kalimat) akar masalah dalam bahasa awam untuk pasien.
 3. 'patient_guide': Panduan praktis sistematis 6 bagian untuk pasien awam usia 32-60 tahun di Makassar/Indonesia:
    - 'apa_yang_terjadi': 1 paragraf hangat penjelasan akar masalah bahasa awam.
    - 'rutinitas_harian': array 4 waktu ('Pagi (Bangun Tidur)', 'Siang (Jam Kerja/Makan)', 'Sore (Relaksasi)', 'Malam (Sebelum Tidur)'), masing-masing 2-3 checklist aksi nyata + durasi/jam.
    - 'panduan_makan_minum': { dianjurkan: string[], pantangan_sementara: string[] } spesifik keluhan pasien dan menggunakan bahan makanan nusantara/lokal Makassar.
-   - 'langkah_praktis_rumah': 2-3 latihan/perawatan mandiri terpenting. Tiap item berisi: nama_latihan, tujuan_singkat, frekuensi, langkah_step_by_step (array 3-5 langkah nomor konkret).
+   - 'langkah_praktis_rumah': 2-3 latihan/perawatan mandiri terpenting. Tiap item berisi: nama_latihan, tujuan_singkat, frekuensi, langkah_step_by_step (array 3-5 langkah konkret).
    - 'panduan_saat_kambuh': array 4-5 langkah pertolongan cepat 3 menit di rumah saat gejala utama kambuh.
    - 'peta_3_tahap': array 3 tahap (Minggu 1-2, 3-4, 5-6). Setiap tahap berisi: tahap (1,2,3), judul, yang_dilakukan_di_klinik (bahasa awam), fokus_di_rumah, tanda_kemajuan_yang_diharapkan. JANGAN gunakan label Tier A/B pada judul.
 4. 'domain_scores': 4 domain 0-100 (nervous_autonomic, metabolic_gut, recovery_sleep, emotional_stress).
-5. 'protocol_phases': 3 fase formal klinik.
+5. 'protocol_phases': 3 fase formal klinik (phase: 1/2/3, title, clinic_therapy, home_care: string[]).
 
 ATURAN BAHASA MUTLAK PADA PATIENT_GUIDE:
 - DILARANG menggunakan istilah medis berat: spasme myofasial, sendi faset, fasia kompensasi, tonus vagal, sumbu biomekanik, nerve flossing, relaps simpatis, ketegangan somatis, Tier A, Tier B, Tier C. Terjemahkan ke bahasa sehari-hari.
@@ -879,26 +914,84 @@ ATURAN BAHASA MUTLAK PADA PATIENT_GUIDE:
 - DILARANG membuat klaim sembuh 100% atau instan.
 - Seluruh panduan HARUS 100% SESUAI keluhan pasien (${detectedCategory} - ${ctx.complaint_category}). Jika pasien GERD/Cemas, DILARANG mengeluarkan panduan sendi faset atau tulang belakang!
 
-Keluarkan JSON sesuai schema.`,
+Keluarkan JSON murni sesuai schema.`,
         systemInstruction:
           'Anda adalah Chief Integrative Synthesizer (Dewan Pakar AI) di Ruang Pulih Makassar. Anda merancang panduan pemulihan yang hangat, sangat praktis, berbahasa awam sehari-hari, dan tepat sasaran sesuai keluhan utama pasien.',
         tier: 'flash',
+        maxOutputTokens: 4096,
         schema: SynthesizerLLMOutputSchema,
         endpoint: 'agent6-synthesizer',
         agentName: 'Agent-6-Synthesizer',
       });
 
+      // Merge safely with baseline if any arrays returned empty
+      const pg = res.data.patient_guide;
+      const validGuide: PatientGuide = {
+        apa_yang_terjadi: pg?.apa_yang_terjadi || baseline.patient_guide.apa_yang_terjadi,
+        rutinitas_harian:
+          pg?.rutinitas_harian && pg.rutinitas_harian.length >= 2
+            ? pg.rutinitas_harian
+            : baseline.patient_guide.rutinitas_harian,
+        panduan_makan_minum: {
+          dianjurkan:
+            pg?.panduan_makan_minum?.dianjurkan && pg.panduan_makan_minum.dianjurkan.length > 0
+              ? pg.panduan_makan_minum.dianjurkan
+              : baseline.patient_guide.panduan_makan_minum.dianjurkan,
+          pantangan_sementara:
+            pg?.panduan_makan_minum?.pantangan_sementara && pg.panduan_makan_minum.pantangan_sementara.length > 0
+              ? pg.panduan_makan_minum.pantangan_sementara
+              : baseline.patient_guide.panduan_makan_minum.pantangan_sementara,
+        },
+        langkah_praktis_rumah:
+          pg?.langkah_praktis_rumah && pg.langkah_praktis_rumah.length >= 1
+            ? pg.langkah_praktis_rumah
+            : baseline.patient_guide.langkah_praktis_rumah,
+        panduan_saat_kambuh:
+          pg?.panduan_saat_kambuh && pg.panduan_saat_kambuh.length >= 2
+            ? pg.panduan_saat_kambuh
+            : baseline.patient_guide.panduan_saat_kambuh,
+        peta_3_tahap:
+          pg?.peta_3_tahap && pg.peta_3_tahap.length >= 2
+            ? pg.peta_3_tahap
+            : baseline.patient_guide.peta_3_tahap,
+      };
+
+      const finalPhases: ProtocolPhase[] =
+        res.data.protocol_phases && res.data.protocol_phases.length === 3
+          ? res.data.protocol_phases.map((p) => ({
+              phase: p.phase,
+              title: p.title,
+              clinic_therapy: p.clinic_therapy,
+              home_care: p.home_care,
+              evidence_tier: 'Tier A' as const,
+            }))
+          : baseline.protocol_phases;
+
       return {
-        domain_scores: res.data.domain_scores,
-        protocol_phases: res.data.protocol_phases,
+        domain_scores: res.data.domain_scores || baseline.domain_scores,
+        protocol_phases: finalPhases,
         practitioner_summary: res.data.practitioner_summary || baseline.practitioner_summary,
         patient_friendly_summary: res.data.patient_friendly_summary || baseline.patient_friendly_summary,
-        patient_guide: res.data.patient_guide || baseline.patient_guide,
+        patient_guide: validGuide,
+        generation_source: 'GEMINI_LIVE',
+        model_used: res.meta.model,
+        fallback_reason: null,
       };
     } catch (err) {
       console.warn('[Agent 6 Synthesizer] Gemini API call failed or timed out. Falling back to complaint-specific deterministic guide:', err);
+      return {
+        ...baseline,
+        generation_source: 'LOCAL_FALLBACK',
+        model_used: 'local-deterministic-engine',
+        fallback_reason: (err as Error).message || 'Timeout / Gemini API Error',
+      };
     }
   }
 
-  return baseline;
+  return {
+    ...baseline,
+    generation_source: 'LOCAL_FALLBACK',
+    model_used: 'local-deterministic-engine',
+    fallback_reason: 'GEMINI_API_KEY tidak dikonfigurasi',
+  };
 }

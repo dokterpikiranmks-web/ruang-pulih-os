@@ -197,8 +197,10 @@ export default function PatientExaminationRoomPage({
           patient_guide: parsedGuide,
           meta: {
             loops_executed: existingProt.loops_executed || 1,
-            model_used: 'gemini-flash-auto',
+            model_used: existingProt.model_used || 'gemini-flash-auto',
             total_cost_idr: 0,
+            generation_source: parsedGuide ? 'GEMINI_LIVE' : 'LOCAL_FALLBACK',
+            fallback_reason: parsedGuide ? null : 'Format protokol versi lama (perlu regenerate)',
           },
         });
       }
@@ -274,6 +276,8 @@ export default function PatientExaminationRoomPage({
       setProtocolStatus('DRAFT_REVIEW');
       setEditablePractitionerSummary(data.protocol.practitioner_summary);
       setEditablePatientSummary(data.protocol.patient_friendly_summary);
+      // Auto-switch directly to Patient Preview so practitioner instantly sees the new guide
+      setActiveProtocolTab('PATIENT_PREVIEW');
     } catch (err) {
       alert((err as Error).message);
     } finally {
@@ -936,40 +940,82 @@ export default function PatientExaminationRoomPage({
         {/* RESULTS: DEWAN PAKAR AI CONSENSUS OUTPUT */}
         {protocolOutput && (
           <div className="rounded-2xl border-2 border-klinik-gold/40 bg-white p-6 shadow-md space-y-6">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-100 pb-4 gap-3">
               <div>
-                <span className="text-[10px] font-bold text-klinik-gold uppercase tracking-wider">
-                  Hasil Konsensus Dewan Pakar AI
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold text-klinik-gold uppercase tracking-wider">
+                    Hasil Konsensus Dewan Pakar AI
+                  </span>
+                  {/* AI Generation Source Live Diagnostic Badge */}
+                  {protocolOutput.meta?.generation_source === 'GEMINI_LIVE' ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                      <Sparkles className="w-3 h-3 text-emerald-600" />
+                      <span>✨ Dihasilkan oleh Gemini AI ({protocolOutput.meta.model_used})</span>
+                    </span>
+                  ) : (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800"
+                      title={protocolOutput.meta?.fallback_reason || 'Fallback lokal'}
+                    >
+                      <AlertCircle className="w-3 h-3 text-amber-600" />
+                      <span>⚠️ Mode Fallback Lokal ({protocolOutput.meta?.fallback_reason || 'Data Statis'})</span>
+                    </span>
+                  )}
+                </div>
                 <h2 className="text-lg font-black text-klinik-primary">
                   Draft Protokol Terapi Integratif
                 </h2>
               </div>
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-bold ${
-                  protocolStatus === 'PUBLISHED'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                Status: {protocolStatus}
-              </span>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    protocolStatus === 'PUBLISHED'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  Status: {protocolStatus}
+                </span>
+              </div>
             </div>
+
+            {/* STALE / OLD FORMAT WARNING BANNER */}
+            {(!protocolOutput.patient_guide || !protocolOutput.patient_guide.rutinitas_harian || protocolOutput.patient_guide.rutinitas_harian.length === 0) && (
+              <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-4 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <h4 className="font-bold text-amber-950 text-xs">
+                      Protokol ini dibuat dengan format versi lama
+                    </h4>
+                    <p className="text-xs text-amber-900 mt-0.5 leading-relaxed">
+                      Protokol yang tersimpan di database belum memiliki <strong>Panduan Pasien 6-Bagian</strong> yang sederhana, bebas jargon berat, dan spesifik keluhan. Silakan klik tombol di bawah untuk menyusun ulang protokol dengan engine baru.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSynthesizing}
+                  onClick={handleRunDewanPakar}
+                  className="w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+                >
+                  {isSynthesizing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Menyusun Ulang Format Baru...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      <span>Generate Ulang Protokol AI (Format Baru)</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
 
             {/* Protocol Tabs Header */}
             <div className="flex border-b border-gray-200">
-              <button
-                type="button"
-                onClick={() => setActiveProtocolTab('PRACTITIONER')}
-                className={`flex-1 py-3 px-4 text-xs font-bold text-center border-b-2 transition flex items-center justify-center gap-2 ${
-                  activeProtocolTab === 'PRACTITIONER'
-                    ? 'border-klinik-primary text-klinik-primary bg-klinik-primary/5'
-                    : 'border-transparent text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                <Stethoscope className="w-4 h-4" />
-                <span>Catatan Praktisi</span>
-              </button>
               <button
                 type="button"
                 onClick={() => setActiveProtocolTab('PATIENT_PREVIEW')}
@@ -981,6 +1027,18 @@ export default function PatientExaminationRoomPage({
               >
                 <Brain className="w-4 h-4 text-emerald-600" />
                 <span>Preview Panduan Pasien (HP)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveProtocolTab('PRACTITIONER')}
+                className={`flex-1 py-3 px-4 text-xs font-bold text-center border-b-2 transition flex items-center justify-center gap-2 ${
+                  activeProtocolTab === 'PRACTITIONER'
+                    ? 'border-klinik-primary text-klinik-primary bg-klinik-primary/5'
+                    : 'border-transparent text-gray-500 hover:text-gray-700'
+                }`}
+              >
+                <Stethoscope className="w-4 h-4" />
+                <span>Catatan Praktisi</span>
               </button>
             </div>
 

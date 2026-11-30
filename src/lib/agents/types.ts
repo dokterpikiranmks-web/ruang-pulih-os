@@ -38,7 +38,7 @@ export type ProtocolPhase = z.infer<typeof ProtocolPhaseSchema>;
 // 6-PART SYSTEMATIC PATIENT GUIDE SCHEMA (Layman, Complaint-Specific, Practical)
 // ============================================================================
 export const RutinitasWaktuSchema = z.object({
-  waktu: z.string(), // e.g. "Pagi (Bangun Tidur)" | "Siang (Jam Kerja/Makan)" | "Sore (Relaksasi)" | "Malam (Sebelum Tidur)"
+  waktu: z.string(),
   aksi: z.array(z.string()),
 });
 export type RutinitasWaktu = z.infer<typeof RutinitasWaktuSchema>;
@@ -59,7 +59,7 @@ export type LangkahPraktisRumah = z.infer<typeof LangkahPraktisRumahSchema>;
 
 export const Peta3TahapItemSchema = z.object({
   tahap: z.number().int().positive(),
-  judul: z.string(), // "Tahap 1 (Minggu 1–2): ..."
+  judul: z.string(),
   yang_dilakukan_di_klinik: z.string(),
   fokus_di_rumah: z.string(),
   tanda_kemajuan_yang_diharapkan: z.string(),
@@ -93,6 +93,8 @@ export const ClinicalConsensusOutputSchema = z.object({
     loops_executed: z.number().int().default(1),
     model_used: z.string(),
     total_cost_idr: z.number(),
+    generation_source: z.enum(['GEMINI_LIVE', 'LOCAL_FALLBACK']).default('LOCAL_FALLBACK'),
+    fallback_reason: z.string().optional().nullable(),
   }),
 });
 export type ClinicalConsensusOutput = z.infer<typeof ClinicalConsensusOutputSchema>;

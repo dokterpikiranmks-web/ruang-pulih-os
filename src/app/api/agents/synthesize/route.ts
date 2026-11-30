@@ -5,6 +5,7 @@ import { runClinicalOrchestrator } from '@/lib/agents/orchestrator';
 import type { PatientContext } from '@/lib/agents/agent0-gatekeeper';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60; // Extend Vercel / serverless runtime execution timeout to 60s
 
 const SynthesizeRequestSchema = z.object({
   patient_id: z.string().uuid('ID Pasien tidak valid'),
@@ -91,14 +92,13 @@ export async function POST(request: Request) {
 
     const confidenceScore = intake?.confidence_score || 78;
 
-    // 5. Run 6-Agent Clinical Orchestrator
+    // 5. Run Clinical Orchestrator
     const consensusOutput = await runClinicalOrchestrator(ctx, {
       confidence_score: confidenceScore,
     });
 
     // 6. Save result to clinical_protocols table with status = 'DRAFT_REVIEW'
     // Backward-compatible JSON: store both protocol_phases and patient_guide inside final_protocol_json
-    // If patient_guide exists, we serialize an object containing { protocol_phases, patient_guide } or protocol_phases array
     const storedFinalProtocol = {
       phases: consensusOutput.protocol_phases,
       patient_guide: consensusOutput.patient_guide,
