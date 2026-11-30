@@ -91,12 +91,52 @@ export async function runAgent5Safety(
     }
   }
 
+  // Special conditions from 6-dimension clinical intake
+  const specialList = ctx.clinical_intake?.obat_rutin_kondisi_khusus || [];
+  const specialStr = specialList.join(' ').toLowerCase();
+
+  // Rule 4: Blood thinners / Anticoagulants -> RED on heavy pressure
+  if (specialStr.includes('pengencer darah') || medsStr.includes('warfarin') || medsStr.includes('aspirin') || medsStr.includes('clopidogrel')) {
+    audits.push({
+      item: 'Manuver Totok Saraf Penekanan Keras / Dalam',
+      traffic_light: 'RED',
+      reason: 'KONTRAINDIKASI EKSPLISIT: Pasien mengonsumsi obat pengencer darah. DILARANG menggunakan tekanan kuat/dalam karena risiko hematoma dan perdarahan jaringan; gunakan teknik sentuhan ringan-sedang.',
+    });
+  }
+
+  // Rule 5: Spinal surgery / bone pen -> RED on spinal manipulation
+  if (specialStr.includes('operasi tulang belakang') || specialStr.includes('pasang pen')) {
+    audits.push({
+      item: 'Manipulasi Traksi Tulang Belakang & Faset',
+      traffic_light: 'RED',
+      reason: 'KONTRAINDIKASI EKSPLISIT: Riwayat operasi tulang belakang / pemasangan pen. DILARANG melakukan manipulasi rotasi paksa atau traksi vertikal faset.',
+    });
+  }
+
+  // Rule 6: Pregnancy -> RED on uterine acupoints
+  if (specialStr.includes('hamil')) {
+    audits.push({
+      item: 'Titik Stimulasi Uterus (LI4 Hegu, SP6 Sanyinjiao, Sakrum Bawah)',
+      traffic_light: 'RED',
+      reason: 'KONTRAINDIKASI EKSPLISIT: Pasien sedang hamil. Dilarang merangsang titik pemicu kontraksi uterus.',
+    });
+  }
+
+  // Rule 7: Diabetes / Insulin -> Monitor hypoglycemia
+  if (specialStr.includes('insulin') || specialStr.includes('gula') || medsStr.includes('metformin') || medsStr.includes('glimepiride')) {
+    audits.push({
+      item: 'Protokol Pasien Terapi Gula / Insulin',
+      traffic_light: 'YELLOW',
+      reason: 'PERHATIAN KHUSUS: Pasien menggunakan obat gula/insulin. Pantau risiko hipoglikemia selama dan setelah terapi fisik.',
+    });
+  }
+
   // LLM Refinement if API Key available (Fail-Safe)
   if (process.env.GEMINI_API_KEY) {
     try {
       const res = await callGeminiJSON({
         prompt: `Audit keamanan klinis farmakologi:
-Daftar Obat Dokter Pasien: ${medsStr || 'Tidak ada obat'}
+Daftar Obat Resep Medis Pasien: ${medsStr || 'Tidak ada obat'}
 Riwayat Alergi/Organ: ${JSON.stringify(ctx.lifestyle_json || {})}
 Usulan Intervensi Agen 1-4:
 ${JSON.stringify(

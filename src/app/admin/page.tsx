@@ -420,7 +420,18 @@ export default function AdminDashboardPage() {
                         </td>
 
                         <td className="py-3 px-3 font-semibold text-gray-900">
-                          {appt.patients?.full_name || 'Pasien Anonim'}
+                          <div>{appt.patients?.full_name || 'Pasien Anonim'}</div>
+                          {appt.notes && appt.notes.includes('[Intake AI') ? (
+                            <span className="inline-flex items-center gap-1 mt-1 rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">
+                              <Check className="h-2.5 w-2.5 text-emerald-600" />
+                              <span>Intake AI Lengkap</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 mt-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
+                              <Clock className="h-2.5 w-2.5 text-amber-600" />
+                              <span>Belum Isi Kuesioner — Isi di Klinik</span>
+                            </span>
+                          )}
                         </td>
 
                         <td className="py-3 px-3 whitespace-nowrap">
@@ -436,10 +447,16 @@ export default function AdminDashboardPage() {
                         </td>
 
                         <td className="py-3 px-3">
-                          <span className="rounded-md bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-gray-600">
+                          <span
+                            className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                              appt.package_type === 'PACKAGE_3X_400K'
+                                ? 'bg-purple-50 text-purple-800 border border-purple-200'
+                                : 'bg-gray-100 text-gray-700 border border-gray-200'
+                            }`}
+                          >
                             {appt.package_type === 'PACKAGE_3X_400K'
                               ? 'Paket 3 Sesi (Rp 400k)'
-                              : 'Sesi Awal (Rp 150k)'}
+                              : '1 Sesi (Rp 150k)'}
                           </span>
                         </td>
 

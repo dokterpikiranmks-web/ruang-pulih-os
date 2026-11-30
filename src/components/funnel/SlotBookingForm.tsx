@@ -1,8 +1,8 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { Calendar, Clock, User, Phone, MapPin, FileText, AlertCircle, Loader2 } from 'lucide-react';
-import { formatWITADate } from '@/lib/utils/timezone';
+import { Calendar, Clock, User, Phone, MapPin, FileText, AlertCircle, Loader2, Sparkles, MessageCircle, CheckCircle2 } from 'lucide-react';
+import { trackPixelEvent } from '@/lib/utils/meta-pixel';
 import { getStoredUTM } from '@/lib/utils/utm';
 
 export interface BookingSuccessData {
@@ -44,10 +44,18 @@ export default function SlotBookingForm({
   onSuccess,
   onBack,
 }: SlotBookingFormProps) {
-  // Generate next 7 dates in YYYY-MM-DD
+  // Package state (1 Sesi vs Paket 3 Sesi)
+  const [currentPackage, setCurrentPackage] = useState<'SINGLE_150K' | 'PACKAGE_3X_400K'>(
+    packageType || 'SINGLE_150K'
+  );
+
+  // Generate next 7 dates in YYYY-MM-DD with clear Day & Date format (e.g. "Sen" / "30 Nov")
   const [availableDates] = useState(() => {
     const dates: Array<{ dateStr: string; label: string; fullFormatted: string }> = [];
     const now = new Date();
+    const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
     for (let i = 0; i < 7; i++) {
       const d = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
       const year = d.getFullYear();
@@ -55,14 +63,13 @@ export default function SlotBookingForm({
       const day = String(d.getDate()).padStart(2, '0');
       const dateStr = `${year}-${month}-${day}`;
 
-      let label = formatWITADate(d).split(',')[0]; // Day name
-      if (i === 0) label = 'Hari Ini';
-      else if (i === 1) label = 'Besok';
+      const dayName = dayNames[d.getDay()];
+      const monthName = monthNames[d.getMonth()];
 
       dates.push({
         dateStr,
-        label,
-        fullFormatted: `${day}/${month}`,
+        label: dayName,
+        fullFormatted: `${d.getDate()} ${monthName}`,
       });
     }
     return dates;
@@ -74,9 +81,9 @@ export default function SlotBookingForm({
   const [isLoadingSlots, setIsLoadingSlots] = useState(false);
   const [slotsError, setSlotsError] = useState<string | null>(null);
 
-  // Form inputs (with smart defaults to reduce mobile typing friction)
+  // Form inputs (Empty initial age with placeholder, smart defaults to avoid friction)
   const [fullName, setFullName] = useState('');
-  const [age, setAge] = useState('48');
+  const [age, setAge] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [address, setAddress] = useState('Makassar');
   const [complaintSummary, setComplaintSummary] = useState(initialComplaint || '');
@@ -109,6 +116,17 @@ export default function SlotBookingForm({
     fetchSlots(selectedDate);
   }, [selectedDate, fetchSlots]);
 
+  const handleWaHelpClick = () => {
+    const utm = getStoredUTM();
+    const refTag = utm.utm_content ? ` [Ref: ${utm.utm_content}]` : '';
+    trackPixelEvent('Lead', {
+      content_name: 'wa_express_web',
+      status: 'booking_help',
+    });
+    const text = encodeURIComponent(`Halo Admin Ruang Pulih Makassar, saya ingin konsultasi dan dibantu memilih jadwal terapi.${refTag}`);
+    window.open(`https://wa.me/62811443327?text=${text}`, '_blank');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -121,7 +139,7 @@ export default function SlotBookingForm({
       setFormError('Nama lengkap wajib diisi (minimal 2 huruf).');
       return;
     }
-    const ageNum = parseInt(age, 10) || 48;
+    const ageNum = age.trim() ? parseInt(age, 10) : 45;
     if (isNaN(ageNum) || ageNum < 10 || ageNum > 100) {
       setFormError('Usia wajib diisi antara 10 s/d 100 tahun.');
       return;
@@ -146,7 +164,7 @@ export default function SlotBookingForm({
           whatsapp: whatsapp.trim(),
           address: finalAddress,
           complaint_summary: complaintSummary.trim() || initialComplaint || 'Keluhan awal terapi',
-          package_type: packageType,
+          package_type: currentPackage,
           slot_start: selectedSlot,
           disclaimer_accepted: true,
           utm_source: utm.utm_source,
@@ -198,6 +216,70 @@ export default function SlotBookingForm({
           >
             Ubah Opsi
           </button>
+        </div>
+
+        {/* 0. Pilihan Paket Layanan */}
+        <div className="mt-5">
+          <label className="flex items-center gap-1.5 text-xs font-bold tracking-wider text-klinik-primary uppercase">
+            <Sparkles className="h-4 w-4 text-klinik-gold" />
+            <span>Pilihan Paket Layanan</span>
+          </label>
+          <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setCurrentPackage('SINGLE_150K')}
+              className={`flex flex-col rounded-xl border p-3.5 text-left transition-all active:scale-[0.99] ${
+                currentPackage === 'SINGLE_150K'
+                  ? 'border-klinik-primary bg-emerald-50/70 ring-2 ring-klinik-primary shadow-sm'
+                  : 'border-klinik-border bg-white hover:border-klinik-gold/60 hover:bg-klinik-bg'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-klinik-primary">1 Sesi Evaluasi & Terapi</span>
+                {currentPackage === 'SINGLE_150K' && (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                )}
+              </div>
+              <div className="mt-1 text-sm font-extrabold text-klinik-text">
+                Rp 150.000 <span className="text-[11px] font-normal text-gray-500">/ 60 menit</span>
+              </div>
+              <p className="mt-1 text-[11px] text-gray-600">
+                Terapi 60 menit + pemetaan awal akar keluhan
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCurrentPackage('PACKAGE_3X_400K')}
+              className={`relative flex flex-col rounded-xl border p-3.5 text-left transition-all active:scale-[0.99] ${
+                currentPackage === 'PACKAGE_3X_400K'
+                  ? 'border-klinik-primary bg-emerald-50/70 ring-2 ring-klinik-primary shadow-sm'
+                  : 'border-klinik-border bg-white hover:border-klinik-gold/60 hover:bg-klinik-bg'
+              }`}
+            >
+              <div className="absolute -top-2 right-3 rounded-full bg-klinik-gold px-2 py-0.5 text-[9px] font-bold text-white shadow-xs">
+                HEMAT RP 50.000
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-klinik-primary">Paket Pemulihan 3 Sesi</span>
+                {currentPackage === 'PACKAGE_3X_400K' && (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                )}
+              </div>
+              <div className="mt-1 text-sm font-extrabold text-klinik-text">
+                Rp 400.000 <span className="text-[11px] font-normal text-gray-500">(3x pertemuan)</span>
+              </div>
+              <p className="mt-1 text-[11px] text-gray-600">
+                Paling dipilih untuk keluhan menahun + panduan holistik lengkap
+              </p>
+            </button>
+          </div>
+
+          {currentPackage === 'PACKAGE_3X_400K' && (
+            <div className="mt-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-2.5 text-center text-xs text-emerald-800">
+              💡 <strong>Catatan:</strong> Pilih jadwal kedatangan Sesi ke-1 dulu; jadwal Sesi ke-2 & ke-3 diatur bersama terapis setelah sesi pertama.
+            </div>
+          )}
         </div>
 
         {/* 1. Date Selector (7 Days) */}
@@ -322,7 +404,7 @@ export default function SlotBookingForm({
             {/* Age */}
             <div>
               <label className="block text-xs font-semibold text-klinik-text">
-                Usia Pasien (Tahun)
+                Usia Pasien (Tahun) — Opsional
               </label>
               <input
                 type="number"
@@ -330,7 +412,7 @@ export default function SlotBookingForm({
                 max={100}
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
-                placeholder="48"
+                placeholder="Contoh: 45"
                 className="mt-1 w-full rounded-xl border border-klinik-border bg-white px-3.5 py-3 text-base sm:text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
               />
             </div>
@@ -399,12 +481,29 @@ export default function SlotBookingForm({
             </div>
           )}
 
+          {/* Dynamic Helper Before Submit */}
+          {(() => {
+            const missingItems: string[] = [];
+            if (!selectedSlot) missingItems.push('Pilih 1 jam tersedia');
+            if (!fullName.trim()) missingItems.push('Nama');
+            if (!whatsapp.trim()) missingItems.push('Nomor WA');
+
+            if (missingItems.length > 0) {
+              return (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-center text-xs font-medium text-amber-800">
+                  Lengkapi: <span className="font-bold">{missingItems.join(', ')}</span>
+                </div>
+              );
+            }
+            return null;
+          })()}
+
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={isSubmitting || !selectedSlot}
-            className={`mt-4 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-xl text-sm font-bold shadow-md transition active:scale-[0.99] ${
-              isSubmitting || !selectedSlot
+            disabled={isSubmitting || !selectedSlot || !fullName.trim() || !whatsapp.trim()}
+            className={`mt-2 flex min-h-[56px] w-full items-center justify-center gap-2 rounded-xl text-sm font-bold shadow-md transition active:scale-[0.99] ${
+              isSubmitting || !selectedSlot || !fullName.trim() || !whatsapp.trim()
                 ? 'cursor-not-allowed bg-gray-200 text-gray-400 shadow-none'
                 : 'bg-klinik-primary text-white hover:bg-klinik-primaryLight'
             }`}
@@ -418,6 +517,18 @@ export default function SlotBookingForm({
               <span>Konfirmasi & Kunci Jadwal Saya</span>
             )}
           </button>
+
+          {/* WhatsApp Help Link */}
+          <div className="pt-2 text-center">
+            <button
+              type="button"
+              onClick={handleWaHelpClick}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
+            >
+              <MessageCircle className="h-4 w-4 text-emerald-600" />
+              <span>Kesulitan memilih jadwal? Klik di sini untuk dibantu Admin via WhatsApp</span>
+            </button>
+          </div>
         </form>
       </div>
     </div>

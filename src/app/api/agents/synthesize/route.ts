@@ -58,24 +58,29 @@ export async function POST(request: Request) {
       disrupted_activity?: string;
     } | null;
 
+    // Extract clinical_intake if present in atm_timeline_json
+    const atmJson = (intake?.atm_timeline_json as Record<string, unknown>) || {};
+    const clinicalIntakeData = (atmJson.clinical_intake as PatientContext['clinical_intake']) || undefined;
+
     // 4. Construct PatientContext
     const ctx: PatientContext = {
       full_name: patient.full_name,
       age: patient.age,
       complaint_category: lead?.complaint_category || appointment?.notes || 'Keluhan umum',
-      duration: lead?.duration || 'Beberapa bulan',
-      disrupted_activity: lead?.disrupted_activity || 'Aktivitas harian',
+      duration: lead?.duration || clinicalIntakeData?.lama_keluhan || 'Beberapa bulan',
+      disrupted_activity: lead?.disrupted_activity || clinicalIntakeData?.tingkat_gangguan || 'Aktivitas harian',
       red_flag_checklist: (intake?.red_flag_checklist as string[]) || [],
       has_red_flag: intake?.has_red_flag || false,
       medications_json: (intake?.medications_json as unknown[]) || [],
       lab_results_json: (intake?.lab_results_json as unknown[]) || [],
-      atm_timeline_json: (intake?.atm_timeline_json as Record<string, unknown>) || {},
+      atm_timeline_json: atmJson,
       lifestyle_json: (intake?.lifestyle_json as Record<string, unknown>) || {},
       autonomic_mindbody_json: (intake?.autonomic_mindbody_json as Record<string, unknown>) || {},
       somatic_pain_map: (intake?.somatic_pain_map as Record<string, unknown>) || {},
       voice_transcript: intake?.voice_transcript || '',
       practitioner_vitals_json: (intake?.practitioner_vitals_json as Record<string, unknown>) || {},
       practitioner_notes: intake?.practitioner_notes || '',
+      clinical_intake: clinicalIntakeData,
     };
 
     const confidenceScore = intake?.confidence_score || 78;

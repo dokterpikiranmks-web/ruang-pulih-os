@@ -75,7 +75,7 @@ export default function SmartReviewPage({
           Bagaimana Sesi Terapi Anda?
         </h1>
         <p className="text-xs text-gray-500 mb-6">
-          Klinik Ruang Pulih Makassar • Totok Saraf & Kedokteran Holistik
+          Klinik Ruang Pulih Makassar • Totok Saraf & Terapi Holistik Fungsional
         </p>
 
         {/* Success View */}

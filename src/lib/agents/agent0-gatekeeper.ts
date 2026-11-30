@@ -19,6 +19,17 @@ export interface PatientContext {
   voice_transcript?: string | null;
   practitioner_vitals_json?: Record<string, unknown>;
   practitioner_notes?: string | null;
+  clinical_intake?: {
+    sifat_rasa_waktu?: string[];
+    lama_keluhan?: string;
+    pemicu_keluhan?: string[];
+    tidur_pencernaan?: string[];
+    kondisi_pikiran?: string[];
+    kebiasaan_harian?: string[];
+    obat_rutin_kondisi_khusus?: string[];
+    tingkat_gangguan?: string;
+    catatan_tambahan?: string;
+  };
 }
 
 const FunctionalMatrixSchema = z.object({

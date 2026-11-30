@@ -890,9 +890,9 @@ export default function PatientPortalPage({
             <div className="bg-red-50 border-2 border-red-200 rounded-3xl p-4.5 text-xs text-red-900 leading-relaxed shadow-sm">
               <div className="flex items-center gap-2 font-bold mb-1 text-red-800">
                 <ShieldCheck className="w-4 h-4 text-red-600 shrink-0" />
-                <span>PANDUAN KESELAMATAN OBAT DOKTER</span>
+                <span>PANDUAN KESELAMATAN OBAT RESEP MEDIS</span>
               </div>
-              Pasien <strong>DILARANG KERAS</strong> menghentikan, mengurangi, atau mengubah dosis obat resep dokter secara mendadak. Terapi di Ruang Pulih Makassar bersifat komplementer pendamping (integratif), bukan pengganti obat medis esensial.
+              Pasien <strong>DILARANG KERAS</strong> menghentikan, mengurangi, atau mengubah dosis obat resep medis secara mendadak. Terapi di Ruang Pulih Makassar bersifat komplementer pendamping (integratif), bukan pengganti obat medis esensial.
             </div>
 
             {/* Safety Traffic Lights */}

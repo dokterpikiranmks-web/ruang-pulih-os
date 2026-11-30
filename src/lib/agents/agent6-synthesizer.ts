@@ -112,11 +112,38 @@ export async function runAgent6Synthesizer(
     },
   ];
 
+  let contraindicationNote = '';
+  const specialList = ctx.clinical_intake?.obat_rutin_kondisi_khusus || [];
+  const specialStr = specialList.join(' ').toLowerCase();
+
+  if (specialStr.includes('pengencer darah')) {
+    contraindicationNote += ' [KONTRAINDIKASI EKSPLISIT: Pasien mengonsumsi obat pengencer darah - DILARANG melakukan penekanan simpul keras; gunakan stimulasi ringan].';
+  }
+  if (specialStr.includes('operasi tulang belakang') || specialStr.includes('pasang pen')) {
+    contraindicationNote += ' [KONTRAINDIKASI EKSPLISIT: Riwayat pasang pen / operasi spinal - HINDARI traksi tulang dan penekanan vertikal faset].';
+  }
+  if (specialStr.includes('hamil')) {
+    contraindicationNote += ' [KONTRAINDIKASI EKSPLISIT: Kehamilan - DILARANG menekan titik kontraksi rahim LI4, SP6, dan sakral].';
+  }
+  if (specialStr.includes('insulin')) {
+    contraindicationNote += ' [PERINGATAN KHUSUS: Pasien terapi insulin - Pantau tanda hipoglikemia].';
+  }
+
+  // Palpation & Vitals integration
+  let vitalsNote = '';
+  const vitals = ctx.practitioner_vitals_json || {};
+  if (vitals.blood_pressure || vitals.heart_rate || vitals.palpation_findings) {
+    vitalsNote = ` Temuan Fisik Praktisi: Tensi ${vitals.blood_pressure || '-'}, Nadi ${vitals.heart_rate || '-'} bpm. Palpasi: ${vitals.palpation_findings || 'Belum dicatat'}.`;
+  }
+  if (ctx.practitioner_notes) {
+    vitalsNote += ` Catatan Praktisi: ${ctx.practitioner_notes}.`;
+  }
+
   const basePractitionerSummary =
     `Pasien ${ctx.full_name} (${ctx.age || '-'} th) datang dengan keluhan ${ctx.complaint_category || 'saraf/muskuloskeletal'} ` +
     `durasi ${ctx.duration || 'kronis'}. Temuan utama menunjukkan spasme myofasial fungsional dengan keterlibatan dominasi saraf simpatis. ` +
     `Protokol 3 fase difokuskan pada dekompresi mekanik di klinik yang dipadukan dengan modulasi tonus vagus dan pangan anti-inflamasi mandiri. ` +
-    `Seluruh intervensi telah diaudit bebas dari kontraindikasi obat medis.`;
+    `Seluruh intervensi telah diaudit bebas dari kontraindikasi obat medis.${vitalsNote}${contraindicationNote}`;
 
   const basePatientSummary =
     `Bapak/Ibu ${ctx.full_name}, tubuh Anda membutuhkan waktu untuk pulih secara bertahap. ` +
@@ -130,6 +157,8 @@ export async function runAgent6Synthesizer(
         prompt: `Sintesis Protokol Integratif 6 Agen:
 Pasien: ${ctx.full_name}, ${ctx.age || '-'} th, Keluhan: ${ctx.complaint_category} (${ctx.duration})
 Aktivitas Terganggu: ${ctx.disrupted_activity}
+Data Intake 6-Dimensi: ${JSON.stringify(ctx.clinical_intake || {})}
+Temuan Vitals & Palpasi: ${JSON.stringify(ctx.practitioner_vitals_json || {})} ${ctx.practitioner_notes || ''}
 ATM Timeline: ${JSON.stringify(atm)}
 Usulan Agen 1-4 yang Aman: ${JSON.stringify(safeProposals.map((p) => ({ domain: p.domain, recs: p.recommendations })))}
 Audit Keselamatan: ${JSON.stringify(safetyAudits)}
@@ -137,7 +166,7 @@ Audit Keselamatan: ${JSON.stringify(safetyAudits)}
 Tugas: Susun Protokol 3 Fase realistis (Minggu 1-2, 3-4, 5-6), hitung 4 Domain Scores (0-100: nervous_autonomic, metabolic_gut, recovery_sleep, emotional_stress), sertakan Evidence Tier (Tier A, Tier B, Tier C) pada setiap fase, ringkasan teknis untuk praktisi, dan ringkasan bahasa awam yang menenangkan untuk pasien.
 Keluarkan JSON sesuai schema.`,
         systemInstruction:
-          'Anda adalah Chief Integrative Synthesizer (Dewan Pakar AI) di Ruang Pulih Makassar. Integrasikan kedokteran holistik, biomekanik totok saraf, dan keselamatan farmakologis.',
+          'Anda adalah Chief Integrative Synthesizer (Dewan Pakar AI) di Ruang Pulih Makassar. Integrasikan terapi holistik fungsional, biomekanik totok saraf, dan keselamatan farmakologis.',
         tier: 'flash',
         schema: SynthesizerOutputSchema,
         endpoint: 'agent6-synthesizer',

@@ -17,11 +17,17 @@ export const dynamic = 'force-dynamic';
 const BookAppointmentSchema = z.object({
   lead_id: z.string().optional().nullable(),
   full_name: z.string().min(2, 'Nama lengkap minimal 2 karakter'),
-  age: z.coerce.number().min(10, 'Usia minimal 10 tahun').max(100, 'Usia maksimal 100 tahun'),
+  age: z.coerce.number().min(10, 'Usia minimal 10 tahun').max(100, 'Usia maksimal 100 tahun').optional().default(45),
   whatsapp: z.string().min(8, 'Nomor WhatsApp tidak valid'),
   address: z.string().min(3, 'Alamat / kecamatan minimal 3 karakter'),
   complaint_summary: z.string().min(2, 'Keluhan singkat wajib diisi'),
-  package_type: z.enum(['SINGLE_150K', 'PACKAGE_3X_400K']),
+  package_type: z
+    .enum(['SINGLE_150K', 'PACKAGE_3X_400K', 'SINGLE_SESSION', 'PACKAGE_3_SESSIONS'])
+    .transform((val) => {
+      if (val === 'SINGLE_SESSION') return 'SINGLE_150K' as const;
+      if (val === 'PACKAGE_3_SESSIONS') return 'PACKAGE_3X_400K' as const;
+      return val as 'SINGLE_150K' | 'PACKAGE_3X_400K';
+    }),
   slot_start: z.string().min(10, 'Waktu slot tidak valid'),
   disclaimer_accepted: z.boolean(),
   utm_source: z.string().optional().nullable(),

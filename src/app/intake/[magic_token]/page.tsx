@@ -568,7 +568,7 @@ export default function DeepIntakePage({
                       <span>Zero-Typing: Foto Bungkus Obat & Kertas Lab</span>
                     </h4>
                     <p className="mt-0.5 text-[11px] text-klinik-muted">
-                      Foto bungkus obat dokter / herbal / hasil lab terakhir. Sistem AI Vision akan mengekstrak otomatis.
+                      Foto bungkus obat resep medis / herbal / hasil lab terakhir. Sistem AI Vision akan mengekstrak otomatis.
                     </p>
                   </div>
 

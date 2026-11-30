@@ -376,6 +376,90 @@ export default function PatientExaminationRoomPage({
               <div><strong>Aktivitas Terganggu:</strong> {appointment?.leads_triage?.disrupted_activity || '-'}</div>
             </div>
 
+            {/* 6-Dimension AI-Ready Clinical Intake */}
+            {intake?.atm_timeline_json?.clinical_intake && (
+              <div className="space-y-2 rounded-xl border border-emerald-100 bg-emerald-50/40 p-3 text-xs">
+                <div className="flex items-center justify-between font-bold text-emerald-900">
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                    Kuesioner 6-Dimensi Pasien
+                  </span>
+                  <span className="text-[10px] text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded font-bold">
+                    Lengkap
+                  </span>
+                </div>
+                {intake.atm_timeline_json.clinical_intake.sifat_rasa_waktu?.length > 0 && (
+                  <div>
+                    <span className="text-gray-500 font-medium">Sifat Rasa & Waktu: </span>
+                    <span className="font-semibold text-gray-800">
+                      {intake.atm_timeline_json.clinical_intake.sifat_rasa_waktu.join(', ')}
+                    </span>
+                  </div>
+                )}
+                {intake.atm_timeline_json.clinical_intake.lama_keluhan && (
+                  <div>
+                    <span className="text-gray-500 font-medium">Lama Keluhan: </span>
+                    <span className="font-semibold text-gray-800">
+                      {intake.atm_timeline_json.clinical_intake.lama_keluhan}
+                    </span>
+                  </div>
+                )}
+                {intake.atm_timeline_json.clinical_intake.pemicu_keluhan?.length > 0 && (
+                  <div>
+                    <span className="text-gray-500 font-medium">Pemicu Dirasa: </span>
+                    <span className="font-semibold text-gray-800">
+                      {intake.atm_timeline_json.clinical_intake.pemicu_keluhan.join(', ')}
+                    </span>
+                  </div>
+                )}
+                {intake.atm_timeline_json.clinical_intake.tidur_pencernaan?.length > 0 && (
+                  <div>
+                    <span className="text-gray-500 font-medium">Tidur & Energi: </span>
+                    <span className="font-semibold text-gray-800">
+                      {intake.atm_timeline_json.clinical_intake.tidur_pencernaan.join(', ')}
+                    </span>
+                  </div>
+                )}
+                {intake.atm_timeline_json.clinical_intake.kondisi_pikiran?.length > 0 && (
+                  <div>
+                    <span className="text-gray-500 font-medium">Pikiran (3 bln): </span>
+                    <span className="font-semibold text-gray-800">
+                      {intake.atm_timeline_json.clinical_intake.kondisi_pikiran.join(', ')}
+                    </span>
+                  </div>
+                )}
+                {intake.atm_timeline_json.clinical_intake.kebiasaan_harian?.length > 0 && (
+                  <div>
+                    <span className="text-gray-500 font-medium">Kebiasaan Harian: </span>
+                    <span className="font-semibold text-gray-800">
+                      {intake.atm_timeline_json.clinical_intake.kebiasaan_harian.join(', ')}
+                    </span>
+                  </div>
+                )}
+                {intake.atm_timeline_json.clinical_intake.obat_rutin_kondisi_khusus?.length > 0 && (
+                  <div>
+                    <span className="text-gray-500 font-medium">Obat Rutin/Kondisi: </span>
+                    <span className="font-semibold text-gray-800">
+                      {intake.atm_timeline_json.clinical_intake.obat_rutin_kondisi_khusus.join(', ')}
+                    </span>
+                  </div>
+                )}
+                {intake.atm_timeline_json.clinical_intake.tingkat_gangguan && (
+                  <div>
+                    <span className="text-gray-500 font-medium">Gangguan Aktivitas: </span>
+                    <span className="font-semibold text-gray-800">
+                      {intake.atm_timeline_json.clinical_intake.tingkat_gangguan}
+                    </span>
+                  </div>
+                )}
+                {intake.atm_timeline_json.clinical_intake.catatan_tambahan && (
+                  <div className="border-t border-emerald-100 pt-1 text-[11px] text-gray-700 italic">
+                    "{intake.atm_timeline_json.clinical_intake.catatan_tambahan}"
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Red Flag Status */}
             {intake?.has_red_flag && (
               <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">

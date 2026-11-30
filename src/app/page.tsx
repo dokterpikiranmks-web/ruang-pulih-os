@@ -7,7 +7,7 @@ import SlotBookingForm, { type BookingSuccessData } from '@/components/funnel/Sl
 import BookingSuccessTicket from '@/components/funnel/BookingSuccessTicket';
 import StickyMobileActionBar from '@/components/funnel/StickyMobileActionBar';
 import type { TriageInput } from '@/lib/triage/rules';
-import { Shield, MapPin, Phone, Clock, Activity, CheckCircle, ChevronRight, HelpCircle } from 'lucide-react';
+import { Shield, MapPin, Phone, Clock, Activity, CheckCircle, ChevronRight, HelpCircle, MessageCircle, HeartHandshake, Sparkles, AlertTriangle } from 'lucide-react';
 import { captureAndStoreUTM, getStoredUTM, type UTMParams } from '@/lib/utils/utm';
 import { trackPixelEvent } from '@/lib/utils/meta-pixel';
 
@@ -194,7 +194,7 @@ export default function Home() {
                 RUANG PULIH MAKASSAR
               </span>
               <span className="block text-[10px] font-medium text-klinik-muted">
-                Totok Saraf & Kedokteran Holistik Integratif
+                Totok Saraf & Terapi Holistik Fungsional
               </span>
             </div>
           </div>
@@ -206,12 +206,23 @@ export default function Home() {
             </span>
             <a
               href="https://wa.me/62811443327"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-800 font-bold border border-emerald-200 hover:bg-emerald-100 transition"
+              onClick={(e) => {
+                e.preventDefault();
+                trackPixelEvent(
+                  'Lead',
+                  { content_name: 'wa_express_web' },
+                  'lead_wa_express'
+                );
+                const utm = getStoredUTM();
+                const refCode = utm.utm_content || utm.utm_campaign || utm.utm_source || 'web_direct';
+                const msg = `Halo Admin Ruang Pulih Makassar, saya ingin tanya / konsultasi jadwal terapi. [Ref: ${refCode}]`;
+                window.open(`https://wa.me/62811443327?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+              }}
+              className="flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-white font-bold text-xs sm:text-sm shadow-sm hover:bg-emerald-700 active:scale-95 transition"
             >
-              <Phone className="h-3.5 w-3.5 text-emerald-600" />
-              <span>0811-4433-27</span>
+              <MessageCircle className="h-4 w-4 fill-current shrink-0" />
+              <span className="hidden sm:inline">Chat WA Admin • 0811-4433-27</span>
+              <span className="sm:hidden">Chat WA Admin</span>
             </a>
           </div>
         </div>
@@ -297,11 +308,66 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Disclaimer Singkat Kepatuhan Meta Ads */}
-                <div className="mt-4 border-t border-gray-100 pt-3 text-center">
-                  <p className="text-[11px] leading-relaxed text-gray-500">
-                    *Layanan terapi komplementer holistik sebagai ikhtiar pendukung pemulihan bertahap tanpa janji instan 100% sembuh. Hasil bervariasi sesuai kondisi tubuh & bukan pengganti tindakan medis darurat.
-                  </p>
+                {/* Blok Edukasi Bahasa Awam (3 Kartu Ringkas) */}
+                <div className="mt-6 border-t border-gray-100 pt-6">
+                  <div className="text-center mb-4">
+                    <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 uppercase tracking-wider">
+                      Mengenal Layanan Kami
+                    </span>
+                    <h3 className="mt-1.5 text-lg sm:text-xl font-bold text-klinik-primary">
+                      Panduan Pemulihan Bertahap & Nyaman
+                    </h3>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                    {/* Kartu 1: Apa Itu Totok Saraf? */}
+                    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-2xs hover:border-klinik-gold/60 transition">
+                      <div className="flex items-center gap-2 mb-2 text-klinik-primary font-bold text-sm sm:text-base">
+                        <Activity className="h-4 w-4 text-emerald-600 shrink-0" />
+                        <h4>Apa Itu Totok Saraf?</h4>
+                      </div>
+                      <p className="text-xs sm:text-[13px] leading-relaxed text-gray-600">
+                        Bayangkan jalur saraf dan pembuluh darah seperti selang air di dalam tubuh. Saat otot menegang bertahun-tahun, alirannya tersendat—memicu kebas, pinggang kaku, tengkuk berat, hingga badan mudah lemas. Totok Saraf menggunakan penekanan terarah pada titik simpul saraf (tanpa obat kimia & tanpa jarum) untuk membantu melonggarkan sumbatan agar aliran darah, oksigen, dan sinyal saraf kembali lancar.
+                      </p>
+                    </div>
+
+                    {/* Kartu 2: Cari Akar Masalah (Holistik Fungsional) */}
+                    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-2xs hover:border-klinik-gold/60 transition">
+                      <div className="flex items-center gap-2 mb-2 text-klinik-primary font-bold text-sm sm:text-base">
+                        <Sparkles className="h-4 w-4 text-amber-600 shrink-0" />
+                        <h4>Cari Akar Masalah</h4>
+                      </div>
+                      <p className="text-xs sm:text-[13px] leading-relaxed text-gray-600">
+                        Pijat biasa sering hanya lega sebentar lalu kambuh lagi. Kami memadukan Totok Saraf dengan pendekatan Holistik Fungsional: mengevaluasi pola makan, kualitas tidur, beban pikiran, dan kebiasaan harian Anda untuk menemukan akar pemicu keluhan, lalu menyusun Panduan Pemulihan Lengkap yang terarah untuk dijalankan di rumah.
+                      </p>
+                    </div>
+
+                    {/* Kartu 3: Kenapa Layak Anda Coba? */}
+                    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-2xs hover:border-klinik-gold/60 transition">
+                      <div className="flex items-center gap-2 mb-2 text-klinik-primary font-bold text-sm sm:text-base">
+                        <HeartHandshake className="h-4 w-4 text-blue-600 shrink-0" />
+                        <h4>Kenapa Layak Anda Coba?</h4>
+                      </div>
+                      <p className="text-xs sm:text-[13px] leading-relaxed text-gray-600">
+                        Setiap sesi berlangsung penuh 60 menit privat (1 pasien, 1 terapis)—tenang, higienis, tidak terburu-buru. Anda tidak hanya diterapi fisik, tetapi pulang membawa kejelasan langkah perbaikan tubuh secara terarah.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Kotak Disclaimer Jujur */}
+                <div className="mt-5 rounded-2xl border-2 border-amber-300 bg-amber-50/80 p-4 sm:p-5 text-amber-950 shadow-xs">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <h4 className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-900">
+                        Catatan Jujur Sebelum Mendaftar:
+                      </h4>
+                      <p className="text-xs sm:text-[13px] leading-relaxed text-amber-900">
+                        Layanan ini adalah ikhtiar terapi komplementer (pendukung) oleh praktisi terapi holistik, bukan layanan rumah sakit. Tidak ada jaminan kesembuhan 100% karena kondisi tubuh, usia, dan respons setiap orang berbeda-beda. Pemulihan yang baik butuh proses bertahap—jika Anda mencari hasil instan sekali datang langsung sembuh, layanan ini bukan untuk Anda. Untuk kondisi darurat, tetap utamakan penanganan rumah sakit.
+                      </p>
+                    </div>
+                  </div>
                 </div>
               </section>
 
@@ -450,13 +516,13 @@ export default function Home() {
       <footer className="mt-auto border-t border-klinik-border bg-white py-6 text-center text-xs text-klinik-muted">
         <div className="mx-auto max-w-xl px-4 space-y-2">
           <p className="font-semibold text-klinik-primary">
-            Ruang Pulih Makassar • Totok Saraf & Kedokteran Holistik Integratif
+            Ruang Pulih Makassar • Totok Saraf & Terapi Holistik Fungsional
           </p>
           <p>
             Jl. Batua Raya 10B No. 9, Makassar, Sulawesi Selatan (WITA / UTC+8) • WhatsApp: 0811-4433-27
           </p>
           <p className="text-[11px] leading-relaxed text-gray-400 pt-2 border-t border-gray-100">
-            *Disclaimer Layanan: Ruang Pulih Makassar menyediakan terapi komplementer holistik dan totok saraf integratif sebagai ikhtiar pendukung pemulihan tubuh. Layanan ini bukan pengganti penanganan medis gawat darurat dan tidak menganjurkan penghentian obat dokter secara mendadak tanpa konsultasi dengan dokter yang merawat. Hasil dan durasi pemulihan dapat bervariasi pada setiap individu sesuai kondisi biologis tubuh.
+            *Disclaimer Layanan: Ruang Pulih Makassar menyediakan terapi komplementer holistik dan totok saraf integratif sebagai ikhtiar pendukung pemulihan tubuh. Layanan ini bukan pengganti penanganan medis gawat darurat dan tidak menganjurkan penghentian obat resep medis secara mendadak tanpa konsultasi dengan tenaga medis yang merawat. Hasil dan durasi pemulihan dapat bervariasi pada setiap individu sesuai kondisi biologis tubuh.
           </p>
         </div>
       </footer>

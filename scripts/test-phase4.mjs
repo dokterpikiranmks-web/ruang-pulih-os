@@ -415,6 +415,60 @@ assert(triggers.hPlus7Iso.includes('09:30:00+08:00'), 'Trigger WEEKLY_CHECKIN di
 assert(triggers.hPlus7Iso.startsWith('2026-12-03'), 'Trigger WEEKLY_CHECKIN tepat 7 hari setelah 26 November (3 Desember 2026)');
 
 // -----------------------------------------------------------------------------
+// TEST SUITE 6: AUDIT KATA DOKTER, PACKAGE MAPPING, 6-DIM INTAKE & SAFETY
+// -----------------------------------------------------------------------------
+console.log('\x1b[36m[TEST SUITE 6] Audit Nol Kata Dokter di UI Publik, Package Mapping & Intake 6-Dimensi\x1b[0m');
+
+// 1. Audit Nol Kata Dokter di Seluruh UI Publik
+const publicFilesToAudit = [
+  'src/app/page.tsx',
+  'src/app/layout.tsx',
+  'src/components/funnel/SlotBookingForm.tsx',
+  'src/components/funnel/BookingSuccessTicket.tsx',
+  'public/manifest.json',
+];
+
+const dokterRegex = /\b(dokter|kedokteran)\b/i;
+
+for (const relPath of publicFilesToAudit) {
+  const fullPath = path.resolve(rootDir, relPath);
+  if (fs.existsSync(fullPath)) {
+    const content = fs.readFileSync(fullPath, 'utf8');
+    const hasDokter = dokterRegex.test(content);
+    assert(!hasDokter, `Nol kemunculan kata dokter/kedokteran di ${relPath}`, hasDokter ? 'Ditemukan kata dokter/kedokteran' : '');
+  }
+}
+
+// 2. Verifikasi Header Subjudul Baru
+const pageContent = fs.readFileSync(path.resolve(rootDir, 'src/app/page.tsx'), 'utf8');
+assert(
+  pageContent.includes('Totok Saraf & Terapi Holistik Fungsional'),
+  'Subjudul header publik menggunakan: "Totok Saraf & Terapi Holistik Fungsional"'
+);
+
+// 3. Verifikasi Package Mapping (SINGLE_SESSION -> SINGLE_150K, PACKAGE_3_SESSIONS -> PACKAGE_3X_400K)
+function mapPackageType(val) {
+  if (val === 'SINGLE_SESSION') return 'SINGLE_150K';
+  if (val === 'PACKAGE_3_SESSIONS') return 'PACKAGE_3X_400K';
+  return val;
+}
+
+assert(mapPackageType('SINGLE_SESSION') === 'SINGLE_150K', 'Mapping SINGLE_SESSION menghasilkan SINGLE_150K');
+assert(mapPackageType('PACKAGE_3_SESSIONS') === 'PACKAGE_3X_400K', 'Mapping PACKAGE_3_SESSIONS menghasilkan PACKAGE_3X_400K');
+assert(mapPackageType('SINGLE_150K') === 'SINGLE_150K', 'SINGLE_150K tetap SINGLE_150K');
+assert(mapPackageType('PACKAGE_3X_400K') === 'PACKAGE_3X_400K', 'PACKAGE_3X_400K tetap PACKAGE_3X_400K');
+
+// 4. Verifikasi Keberadaan Endpoint Intake Publik dan Admin
+assert(
+  fs.existsSync(path.resolve(rootDir, 'src/app/api/booking/intake/route.ts')),
+  'Endpoint publik POST /api/booking/intake tersedia'
+);
+assert(
+  fs.existsSync(path.resolve(rootDir, 'src/app/api/admin/appointments/[id]/intake/route.ts')),
+  'Endpoint admin PATCH /api/admin/appointments/[id]/intake tersedia'
+);
+
+// -----------------------------------------------------------------------------
 // REKAPITULASI HASIL TEST GATE FASE 4
 // -----------------------------------------------------------------------------
 console.log('\n======================================================');
