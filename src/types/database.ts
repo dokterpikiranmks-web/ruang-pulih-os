@@ -8,6 +8,10 @@ export type Json =
 
 export type PackageType = 'SINGLE_150K' | 'PACKAGE_3X_400K';
 
+export type WABotMode = 'MIXED_SAFE' | 'DEDICATED_CLINIC';
+export type WABotSessionStatus = 'BOT_ACTIVE' | 'HUMAN_HANDOVER' | 'PAUSED';
+export type WABotMessageRole = 'user' | 'assistant' | 'system';
+
 export type AppointmentStatus =
   | 'BOOKED'
   | 'CONFIRMED'
@@ -468,6 +472,117 @@ export interface Database {
           rating?: number;
           feedback_text?: string | null;
           routed_to_gmaps?: boolean;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      wa_bot_settings: {
+        Row: {
+          id: number;
+          is_enabled: boolean;
+          mode: WABotMode;
+          trigger_keywords: string[];
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: number;
+          is_enabled?: boolean;
+          mode?: WABotMode;
+          trigger_keywords?: string[];
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: number;
+          is_enabled?: boolean;
+          mode?: WABotMode;
+          trigger_keywords?: string[];
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      wa_bot_ignored_numbers: {
+        Row: {
+          id: string;
+          phone: string;
+          label: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          phone: string;
+          label?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          phone?: string;
+          label?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      wa_bot_sessions: {
+        Row: {
+          id: string;
+          phone: string;
+          sender_name: string | null;
+          status: WABotSessionStatus;
+          paused_until: string | null;
+          source_attribution: string | null;
+          draft_data: Json;
+          last_interaction_at: string;
+          updated_at: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          phone: string;
+          sender_name?: string | null;
+          status?: WABotSessionStatus;
+          paused_until?: string | null;
+          source_attribution?: string | null;
+          draft_data?: Json;
+          last_interaction_at?: string;
+          updated_at?: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          phone?: string;
+          sender_name?: string | null;
+          status?: WABotSessionStatus;
+          paused_until?: string | null;
+          source_attribution?: string | null;
+          draft_data?: Json;
+          last_interaction_at?: string;
+          updated_at?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      wa_bot_messages: {
+        Row: {
+          id: string;
+          session_phone: string;
+          role: WABotMessageRole;
+          content: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          session_phone: string;
+          role: WABotMessageRole;
+          content: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          session_phone?: string;
+          role?: WABotMessageRole;
+          content?: string;
           created_at?: string;
         };
         Relationships: [];

@@ -21,12 +21,14 @@ import {
   Check,
   Plus,
   Pencil,
+  Bot,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
 import { getTrafficSourceBadge } from '@/lib/utils/utm';
 import ManualBookingModal from '@/components/admin/ManualBookingModal';
 import EditAppointmentModal from '@/components/admin/EditAppointmentModal';
+import WaBotControlPanel from '@/components/admin/WaBotControlPanel';
 
 interface AppointmentRecord {
   id: string;
@@ -96,6 +98,7 @@ export default function AdminDashboardPage() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [activeTab, setActiveTab] = useState<'APPOINTMENTS' | 'WA_BOT'>('APPOINTMENTS');
 
   // Stats
   const [stats, setStats] = useState({
@@ -284,8 +287,41 @@ export default function AdminDashboardPage() {
       </header>
 
       {/* Main Container */}
-      <div className="mx-auto max-w-7xl px-6 py-8 space-y-8">
-        {/* Metric Cards */}
+      <div className="mx-auto max-w-7xl px-6 py-6 space-y-6">
+        {/* Navigation Tabs */}
+        <div className="flex border-b border-gray-200">
+          <button
+            type="button"
+            onClick={() => setActiveTab('APPOINTMENTS')}
+            className={`flex items-center gap-2 border-b-2 px-5 py-3 text-xs sm:text-sm font-bold transition ${
+              activeTab === 'APPOINTMENTS'
+                ? 'border-klinik-primary text-klinik-primary'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <Calendar className="h-4 w-4" />
+            <span>Jadwal & Pasien Klinik</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('WA_BOT')}
+            className={`flex items-center gap-2 border-b-2 px-5 py-3 text-xs sm:text-sm font-bold transition ${
+              activeTab === 'WA_BOT'
+                ? 'border-klinik-primary text-klinik-primary'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <Bot className="h-4 w-4 text-emerald-600" />
+            <span>AI Bot WA (Resepsionis 24 Jam)</span>
+          </button>
+        </div>
+
+        {activeTab === 'WA_BOT' ? (
+          <WaBotControlPanel />
+        ) : (
+          <div className="space-y-8">
+            {/* Metric Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs">
             <div className="flex items-center justify-between">
@@ -736,6 +772,8 @@ export default function AdminDashboardPage() {
                 </div>
               ))}
             </div>
+          </div>
+        )}
           </div>
         )}
       </div>
