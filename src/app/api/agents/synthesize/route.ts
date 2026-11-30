@@ -62,11 +62,17 @@ export async function POST(request: Request) {
     const atmJson = (intake?.atm_timeline_json as Record<string, unknown>) || {};
     const clinicalIntakeData = (atmJson.clinical_intake as PatientContext['clinical_intake']) || undefined;
 
+    // Extract complaint text prioritizing explicit notes or lead triage or intake
+    let resolvedComplaint = lead?.complaint_category || appointment?.notes || 'Keluhan umum';
+    if (appointment?.notes && !lead?.complaint_category) {
+      resolvedComplaint = appointment.notes;
+    }
+
     // 4. Construct PatientContext
     const ctx: PatientContext = {
       full_name: patient.full_name,
       age: patient.age,
-      complaint_category: lead?.complaint_category || appointment?.notes || 'Keluhan umum',
+      complaint_category: resolvedComplaint,
       duration: lead?.duration || clinicalIntakeData?.lama_keluhan || 'Beberapa bulan',
       disrupted_activity: lead?.disrupted_activity || clinicalIntakeData?.tingkat_gangguan || 'Aktivitas harian',
       red_flag_checklist: (intake?.red_flag_checklist as string[]) || [],
@@ -91,6 +97,13 @@ export async function POST(request: Request) {
     });
 
     // 6. Save result to clinical_protocols table with status = 'DRAFT_REVIEW'
+    // Backward-compatible JSON: store both protocol_phases and patient_guide inside final_protocol_json
+    // If patient_guide exists, we serialize an object containing { protocol_phases, patient_guide } or protocol_phases array
+    const storedFinalProtocol = {
+      phases: consensusOutput.protocol_phases,
+      patient_guide: consensusOutput.patient_guide,
+    };
+
     const { data: savedProtocol, error: saveError } = await admin
       .from('clinical_protocols')
       .insert({
@@ -101,7 +114,7 @@ export async function POST(request: Request) {
         domain_scores_json: consensusOutput.domain_scores,
         agent_outputs_json: consensusOutput.root_cause_matrix,
         safety_audit_json: consensusOutput.safety_audit,
-        final_protocol_json: consensusOutput.protocol_phases,
+        final_protocol_json: storedFinalProtocol,
         practitioner_summary: consensusOutput.practitioner_summary,
         patient_friendly_summary: consensusOutput.patient_friendly_summary,
         loops_executed: consensusOutput.meta.loops_executed,

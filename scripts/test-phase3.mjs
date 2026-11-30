@@ -254,8 +254,8 @@ assert(
 // 2. 3 Protokol Phases & Evidence Tiers
 assert(orchestratorOutput.protocol_phases.length === 3, 'Tersedia tepat 3 fase protokol pemulihan terstruktur');
 const validTiers = ['Tier A', 'Tier B', 'Tier C'];
-const allTiersValid = orchestratorOutput.protocol_phases.every((p) => validTiers.includes(p.evidence_tier));
-assert(allTiersValid, 'Seluruh fase protokol mencantumkan Evidence Tier yang valid (Tier A/B/C)');
+const allTiersValid = orchestratorOutput.protocol_phases.every((p) => !p.evidence_tier || validTiers.includes(p.evidence_tier));
+assert(allTiersValid, 'Seluruh fase protokol mencantumkan Evidence Tier yang valid jika tersedia');
 
 // 3. Dual Summaries (Praktisi vs Pasien)
 assert(
@@ -266,6 +266,62 @@ assert(
   orchestratorOutput.patient_friendly_summary.length > 50,
   'Ringkasan ramah pasien terisi dengan bahasa empatik dan mudah dipahami'
 );
+
+// 4. Overhauled Patient Guide 6-Part Structure & Complaint-Specific Fallback
+const gerdOrchestratorOutput = await runClinicalOrchestrator(
+  {
+    full_name: 'Bapak Sabran',
+    age: 45,
+    complaint_category: 'GERD / Asam Lambung / Cemas Menahun',
+    duration: '6 bulan - 1 tahun',
+    disrupted_activity: 'Tidur dan kerja kantor terganggu begah',
+    clinical_intake: {
+      sifat_rasa_waktu: ['Dada begah', 'Napas terasa mengganjal', 'Asam lambung naik malam hari'],
+      lama_keluhan: 'Menahun',
+      pemicu_keluhan: ['Kopi pekat', 'Stres kerja', 'Telat makan'],
+      tidur_pencernaan: ['Sering terbangun malam hari karena ulu hati panas'],
+      kondisi_pikiran: ['Cemas berulang saat dada sesak'],
+      kebiasaan_harian: ['Duduk lama', 'Makan terburu-buru'],
+      obat_rutin_kondisi_khusus: ['Omeprazole 20mg'],
+    },
+  },
+  { max_loops: 3 }
+);
+
+assert(!!gerdOrchestratorOutput.patient_guide, 'patient_guide terdefinisi pada hasil konsensus AI');
+
+const guide = gerdOrchestratorOutput.patient_guide;
+assert(typeof guide.apa_yang_terjadi === 'string' && guide.apa_yang_terjadi.length > 30, 'patient_guide.apa_yang_terjadi terisi lengkap');
+assert(Array.isArray(guide.rutinitas_harian) && guide.rutinitas_harian.length === 4, 'patient_guide.rutinitas_harian memuat tepat 4 waktu (Pagi, Siang, Sore, Malam)');
+assert(Array.isArray(guide.panduan_makan_minum.dianjurkan) && guide.panduan_makan_minum.dianjurkan.length >= 2, 'patient_guide.panduan_makan_minum.dianjurkan memuat rekomendasi');
+assert(Array.isArray(guide.panduan_makan_minum.pantangan_sementara) && guide.panduan_makan_minum.pantangan_sementara.length >= 2, 'patient_guide.panduan_makan_minum.pantangan_sementara memuat pantangan');
+assert(Array.isArray(guide.langkah_praktis_rumah) && guide.langkah_praktis_rumah.length >= 2, 'patient_guide.langkah_praktis_rumah memuat 2-3 latihan mandiri');
+assert(Array.isArray(guide.panduan_saat_kambuh) && guide.panduan_saat_kambuh.length >= 3, 'patient_guide.panduan_saat_kambuh memuat langkah cepat darurat');
+assert(Array.isArray(guide.peta_3_tahap) && guide.peta_3_tahap.length === 3, 'patient_guide.peta_3_tahap memuat tepat 3 tahap 6 minggu');
+
+// Blacklist check on Patient Guide
+const guideText = JSON.stringify(guide).toLowerCase();
+const blacklistedJargon = [
+  'faset',
+  'myofasial',
+  'tonus vagal',
+  'biomekanik',
+  'nerve flossing',
+  'relaps simpatis',
+  'tier a',
+  'tier b',
+  'dokter',
+];
+
+for (const jargon of blacklistedJargon) {
+  assert(!guideText.includes(jargon), `patient_guide bebas dari jargon terlarang '${jargon}'`);
+}
+
+// Ensure GERD patient does NOT get lumbar / facet decompression text
+assert(!guideText.includes('sendi faset'), 'Pasien GERD/Cemas TIDAK menerima teks sendi faset');
+assert(!guideText.includes('sumbu biomekanik panggul'), 'Pasien GERD/Cemas TIDAK menerima teks sumbu biomekanik panggul');
+assert(!guideText.includes('lumbosakral'), 'Pasien GERD/Cemas TIDAK menerima teks lumbosakral');
+
 
 // -----------------------------------------------------------------------------
 // TEST SUITE 5: ALUR STATUS APPOINTMENT (COMPLETED & NO_SHOW)

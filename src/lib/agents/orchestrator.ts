@@ -150,6 +150,7 @@ export async function runClinicalOrchestrator(
     protocol_phases: synthesis.protocol_phases,
     practitioner_summary: synthesis.practitioner_summary,
     patient_friendly_summary: synthesis.patient_friendly_summary,
+    patient_guide: synthesis.patient_guide,
     meta: {
       loops_executed: loopCount,
       model_used: modelUsed,

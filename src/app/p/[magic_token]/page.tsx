@@ -38,7 +38,41 @@ interface ProtocolPhase {
   title: string;
   clinic_therapy: string;
   home_care: string[];
-  evidence_tier: string;
+  evidence_tier?: string;
+}
+
+interface RutinitasWaktu {
+  waktu: string;
+  aksi: string[];
+}
+
+interface PanduanMakanMinum {
+  dianjurkan: string[];
+  pantangan_sementara: string[];
+}
+
+interface LangkahPraktisRumah {
+  nama_latihan: string;
+  tujuan_singkat: string;
+  frekuensi: string;
+  langkah_step_by_step: string[];
+}
+
+interface Peta3TahapItem {
+  tahap: number;
+  judul: string;
+  yang_dilakukan_di_klinik: string;
+  fokus_di_rumah: string;
+  tanda_kemajuan_yang_diharapkan: string;
+}
+
+interface PatientGuide {
+  apa_yang_terjadi: string;
+  rutinitas_harian: RutinitasWaktu[];
+  panduan_makan_minum: PanduanMakanMinum;
+  langkah_praktis_rumah: LangkahPraktisRumah[];
+  panduan_saat_kambuh: string[];
+  peta_3_tahap: Peta3TahapItem[];
 }
 
 interface SafetyAuditItem {
@@ -885,15 +919,247 @@ export default function PatientPortalPage({
         {/* TAB 3: PROTOKOL RUMAH & KEAMANAN                                   */}
         {/* =================================================================== */}
         {activeTab === 'PROTOCOL' && (
-          <div className="space-y-4">
+          <div className="space-y-5">
             {/* Mandatory Rx Medication Safety Guardrail */}
-            <div className="bg-red-50 border-2 border-red-200 rounded-3xl p-4.5 text-xs text-red-900 leading-relaxed shadow-sm">
-              <div className="flex items-center gap-2 font-bold mb-1 text-red-800">
-                <ShieldCheck className="w-4 h-4 text-red-600 shrink-0" />
+            <div className="bg-red-50 border-2 border-red-200 rounded-3xl p-5 text-sm text-red-900 leading-relaxed shadow-sm">
+              <div className="flex items-center gap-2 font-bold mb-1.5 text-red-800 text-sm">
+                <ShieldCheck className="w-5 h-5 text-red-600 shrink-0" />
                 <span>PANDUAN KESELAMATAN OBAT RESEP MEDIS</span>
               </div>
               Pasien <strong>DILARANG KERAS</strong> menghentikan, mengurangi, atau mengubah dosis obat resep medis secara mendadak. Terapi di Ruang Pulih Makassar bersifat komplementer pendamping (integratif), bukan pengganti obat medis esensial.
             </div>
+
+            {/* 1. APA YANG TERJADI (AKAR MASALAH BAHASA AWAM) */}
+            <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
+              <div className="flex items-center gap-2 mb-2 font-bold text-base text-klinik-primary font-serif">
+                <Brain className="w-5 h-5 text-klinik-gold" />
+                <span>1. Apa yang Terjadi pada Tubuh Anda</span>
+              </div>
+              <p className="text-sm text-gray-700 leading-relaxed">
+                {protocol?.patient_guide?.apa_yang_terjadi || protocol?.summary || 'Tubuh Anda sedang dalam proses pemulihan bertahap. Melalui panduan ini, kita mengurai ketegangan saraf dan memulihkan kenyamanan tubuh secara terarah.'}
+              </p>
+            </div>
+
+            {/* 2. JADWAL PRAKTIS RUTINITAS HARIAN */}
+            {protocol?.patient_guide?.rutinitas_harian && protocol.patient_guide.rutinitas_harian.length > 0 && (
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
+                <div className="flex items-center gap-2 mb-3 font-bold text-base text-klinik-primary font-serif">
+                  <Clock className="w-5 h-5 text-klinik-gold" />
+                  <span>2. Jadwal Praktis Rutinitas Harian</span>
+                </div>
+                <div className="space-y-3">
+                  {protocol.patient_guide.rutinitas_harian.map((rut: RutinitasWaktu, rIdx: number) => (
+                    <div key={rIdx} className="rounded-2xl border border-gray-100 bg-gray-50/70 p-4">
+                      <span className="font-bold text-sm text-klinik-primary block mb-2">
+                        ⏰ {rut.waktu}
+                      </span>
+                      <div className="space-y-2">
+                        {rut.aksi.map((ak, aIdx) => {
+                          const habitKey = `rut-${rIdx}-${aIdx}`;
+                          const isDone = !!completedItems[habitKey];
+                          return (
+                            <label
+                              key={aIdx}
+                              className={`flex items-start gap-2.5 p-2 rounded-xl text-xs cursor-pointer transition-colors ${
+                                isDone ? 'bg-emerald-50/80 text-emerald-900 font-medium' : 'bg-white text-gray-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isDone}
+                                onChange={() => handleToggleHabit(habitKey)}
+                                className="mt-0.5 rounded text-klinik-primary accent-klinik-primary w-4 h-4 cursor-pointer"
+                              />
+                              <span className={isDone ? 'line-through opacity-70' : ''}>
+                                {ak}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 3. PANDUAN MAKAN & MINUM (DIANJURKAN VS PANTANGAN) */}
+            {protocol?.patient_guide?.panduan_makan_minum && (
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
+                <div className="flex items-center gap-2 mb-3 font-bold text-base text-klinik-primary font-serif">
+                  <Activity className="w-5 h-5 text-klinik-gold" />
+                  <span>3. Panduan Makanan & Minuman</span>
+                </div>
+                <div className="space-y-3">
+                  {/* Hijau: Dianjurkan */}
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+                    <span className="font-bold text-sm text-emerald-950 block mb-2 flex items-center gap-1.5">
+                      <CheckCircle className="w-4 h-4 text-emerald-700" />
+                      <span>Sangat Dianjurkan (Membantu Pemulihan):</span>
+                    </span>
+                    <ul className="space-y-2 text-xs text-emerald-950">
+                      {protocol.patient_guide.panduan_makan_minum.dianjurkan.map((d: string, dIdx: number) => (
+                        <li key={dIdx} className="flex items-start gap-2">
+                          <span className="font-bold text-emerald-700">•</span>
+                          <span>{d}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {/* Merah: Pantangan Sementara */}
+                  <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4">
+                    <span className="font-bold text-sm text-rose-950 block mb-2 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-rose-700" />
+                      <span>Pantangan Sementara (Pemicu Kambuh):</span>
+                    </span>
+                    <ul className="space-y-2 text-xs text-rose-950">
+                      {protocol.patient_guide.panduan_makan_minum.pantangan_sementara.map((p: string, pIdx: number) => (
+                        <li key={pIdx} className="flex items-start gap-2">
+                          <span className="font-bold text-rose-700">•</span>
+                          <span>{p}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 4. LANGKAH PRAKTIS MANDIRI DI RUMAH (LANGKAH 1-2-3) */}
+            {protocol?.patient_guide?.langkah_praktis_rumah && protocol.patient_guide.langkah_praktis_rumah.length > 0 && (
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
+                <div className="flex items-center gap-2 mb-3 font-bold text-base text-klinik-primary font-serif">
+                  <Heart className="w-5 h-5 text-klinik-gold" />
+                  <span>4. Latihan / Perawatan Mandiri di Rumah</span>
+                </div>
+                <div className="space-y-4">
+                  {protocol.patient_guide.langkah_praktis_rumah.map((lp: LangkahPraktisRumah, lpIdx: number) => (
+                    <div key={lpIdx} className="rounded-2xl border border-gray-200 bg-gray-50/50 p-4 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-sm text-klinik-primary font-serif">
+                          {lp.nama_latihan}
+                        </span>
+                        <span className="text-[10px] bg-klinik-gold/20 text-amber-900 font-bold px-2 py-0.5 rounded-full">
+                          {lp.frekuensi}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-600 italic">{lp.tujuan_singkat}</p>
+                      <div className="space-y-2 pt-2 border-t border-gray-200/60">
+                        {lp.langkah_step_by_step.map((step: string, sIdx: number) => (
+                          <div key={sIdx} className="flex items-start gap-2 text-xs">
+                            <span className="w-5 h-5 rounded-full bg-klinik-primary text-white text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                              {sIdx + 1}
+                            </span>
+                            <span className="text-gray-800 leading-relaxed">{step}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 5. PANDUAN PERTOLONGAN CEPAT SAAT KAMBUH */}
+            {protocol?.patient_guide?.panduan_saat_kambuh && protocol.patient_guide.panduan_saat_kambuh.length > 0 && (
+              <div className="bg-amber-50/80 rounded-3xl p-5 border-2 border-amber-300 shadow-sm">
+                <div className="flex items-center gap-2 mb-3 font-bold text-base text-amber-950 font-serif">
+                  <AlertTriangle className="w-5 h-5 text-amber-700" />
+                  <span>5. Pertolongan Cepat Saat Keluhan Kambuh</span>
+                </div>
+                <ol className="list-decimal pl-5 space-y-2 text-xs text-amber-950 leading-relaxed font-medium">
+                  {protocol.patient_guide.panduan_saat_kambuh.map((pk: string, pkIdx: number) => (
+                    <li key={pkIdx}>{pk}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
+
+            {/* 6. PETA 3 TAHAP (6 MINGGU) — BEBAS TIER A/B */}
+            {protocol?.patient_guide?.peta_3_tahap && protocol.patient_guide.peta_3_tahap.length > 0 && (
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
+                <div className="flex items-center gap-2 mb-3 font-bold text-base text-klinik-primary font-serif">
+                  <Sparkles className="w-5 h-5 text-klinik-gold" />
+                  <span>6. Peta 3 Tahap Pemulihan (Target 6 Minggu)</span>
+                </div>
+                <div className="space-y-3">
+                  {protocol.patient_guide.peta_3_tahap.map((tahap: Peta3TahapItem, tIdx: number) => (
+                    <div key={tIdx} className="rounded-2xl border border-gray-200 bg-white p-4 text-xs space-y-2">
+                      <span className="font-bold text-sm text-klinik-primary block font-serif">
+                        {tahap.judul}
+                      </span>
+                      <div className="text-gray-700">
+                        <strong className="text-gray-900">Di Klinik: </strong>
+                        <span>{tahap.yang_dilakukan_di_klinik}</span>
+                      </div>
+                      <div className="text-gray-700">
+                        <strong className="text-gray-900">Di Rumah: </strong>
+                        <span>{tahap.fokus_di_rumah}</span>
+                      </div>
+                      <div className="bg-emerald-50 text-emerald-900 p-2.5 rounded-xl font-medium text-[11px] border border-emerald-100">
+                        🎯 <strong>Target Kemajuan:</strong> {tahap.tanda_kemajuan_yang_diharapkan}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* BACKWARD COMPATIBILITY: Classic Protocol Phases Checklist (if patient_guide not yet present) */}
+            {(!protocol?.patient_guide || !protocol.patient_guide.rutinitas_harian) && (
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
+                <h3 className="font-bold text-klinik-primary font-serif mb-2 text-sm">
+                  Checklist Panduan Mandiri di Rumah
+                </h3>
+                <p className="text-xs text-gray-500 mb-4">
+                  Centang setiap panduan yang telah Anda laksanakan hari ini:
+                </p>
+
+                {protocolPhases.length === 0 ? (
+                  <p className="text-xs text-gray-500 italic">
+                    Panduan rumah akan tampil setelah praktisi menyetujui protokol Anda.
+                  </p>
+                ) : (
+                  <div className="space-y-4">
+                    {protocolPhases.map((phase) => (
+                      <div key={phase.phase} className="border border-gray-100 rounded-2xl p-4">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="font-bold text-xs text-klinik-primary font-serif">
+                            Fase {phase.phase}: {phase.title}
+                          </span>
+                        </div>
+
+                        <div className="space-y-2 mt-3">
+                          {phase.home_care.map((item, idx) => {
+                            const key = `${phase.phase}-${idx}`;
+                            const isDone = !!completedItems[key];
+                            return (
+                              <label
+                                key={idx}
+                                className={`flex items-start gap-2.5 p-2.5 rounded-xl text-xs cursor-pointer transition-colors ${
+                                  isDone ? 'bg-emerald-50/70 text-emerald-900' : 'bg-gray-50 text-gray-700'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isDone}
+                                  onChange={() => handleToggleHabit(key)}
+                                  className="mt-0.5 rounded text-klinik-primary accent-klinik-primary w-4 h-4 cursor-pointer"
+                                />
+                                <span className={isDone ? 'line-through opacity-70' : ''}>
+                                  {item}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Safety Traffic Lights */}
             {safetyAudit.length > 0 && (
@@ -934,74 +1200,19 @@ export default function PatientPortalPage({
               </div>
             )}
 
-            {/* Daily Home Care Interactive Checklist */}
-            <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
-              <h3 className="font-bold text-klinik-primary font-serif mb-2 text-sm">
-                Checklist Panduan Mandiri di Rumah
-              </h3>
-              <p className="text-xs text-gray-500 mb-4">
-                Centang setiap panduan yang telah Anda laksanakan hari ini:
-              </p>
-
-              {protocolPhases.length === 0 ? (
-                <p className="text-xs text-gray-500 italic">
-                  Panduan rumah akan tampil setelah praktisi menyetujui protokol Anda.
-                </p>
-              ) : (
-                <div className="space-y-4">
-                  {protocolPhases.map((phase) => (
-                    <div key={phase.phase} className="border border-gray-100 rounded-2xl p-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="font-bold text-xs text-klinik-primary font-serif">
-                          Fase {phase.phase}: {phase.title}
-                        </span>
-                        <span className="text-[10px] bg-klinik-gold/15 text-klinik-primary font-bold px-2 py-0.5 rounded-full">
-                          {phase.evidence_tier}
-                        </span>
-                      </div>
-
-                      <div className="space-y-2 mt-3">
-                        {phase.home_care.map((item, idx) => {
-                          const key = `${phase.phase}-${idx}`;
-                          const isDone = !!completedItems[key];
-                          return (
-                            <label
-                              key={idx}
-                              className={`flex items-start gap-2.5 p-2.5 rounded-xl text-xs cursor-pointer transition-colors ${
-                                isDone ? 'bg-emerald-50/70 text-emerald-900' : 'bg-gray-50 text-gray-700'
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={isDone}
-                                onChange={() => handleToggleHabit(key)}
-                                className="mt-0.5 rounded text-klinik-primary accent-klinik-primary w-4 h-4 cursor-pointer"
-                              />
-                              <span className={isDone ? 'line-through opacity-70' : ''}>
-                                {item}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-
-                  <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between text-xs">
-                    <span className="text-gray-500">
-                      Kepatuhan panduan hari ini: <strong className="text-klinik-primary font-bold">{adherencePct}%</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('PROGRESS')}
-                      className="inline-flex items-center gap-1 text-klinik-primary font-bold hover:underline"
-                    >
-                      <span>Buka Form Check-In</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
+            {/* Check-In Action Link */}
+            <div className="bg-white rounded-2xl p-4 border border-gray-100 flex items-center justify-between text-xs">
+              <span className="text-gray-500">
+                Kepatuhan panduan: <strong className="text-klinik-primary font-bold">{adherencePct}%</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('PROGRESS')}
+                className="inline-flex items-center gap-1 text-klinik-primary font-bold hover:underline"
+              >
+                <span>Buka Form Check-In</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
         )}

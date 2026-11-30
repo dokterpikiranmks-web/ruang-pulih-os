@@ -68,10 +68,23 @@ export async function GET(request: Request) {
 
     let protocolData;
     if (protocolRecord && protocolRecord.status === 'PUBLISHED') {
+      // Unpack final_protocol_json with backward-compatibility
+      let protocolPhases = [];
+      let patientGuide = null;
+
+      if (Array.isArray(protocolRecord.final_protocol_json)) {
+        protocolPhases = protocolRecord.final_protocol_json;
+      } else if (protocolRecord.final_protocol_json && typeof protocolRecord.final_protocol_json === 'object') {
+        const fp = protocolRecord.final_protocol_json;
+        protocolPhases = fp.phases || [];
+        patientGuide = fp.patient_guide || null;
+      }
+
       protocolData = {
         status: 'PUBLISHED',
         domain_scores: protocolRecord.domain_scores_json,
-        protocol_phases: protocolRecord.final_protocol_json,
+        protocol_phases: protocolPhases,
+        patient_guide: patientGuide,
         safety_audit: protocolRecord.safety_audit_json,
         summary: protocolRecord.patient_friendly_summary,
         published_at: protocolRecord.published_at,

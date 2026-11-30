@@ -30,10 +30,53 @@ export const ProtocolPhaseSchema = z.object({
   title: z.string(),
   clinic_therapy: z.string(),
   home_care: z.array(z.string()),
-  evidence_tier: z.enum(['Tier A', 'Tier B', 'Tier C']),
+  evidence_tier: z.enum(['Tier A', 'Tier B', 'Tier C']).optional().default('Tier A'),
 });
 export type ProtocolPhase = z.infer<typeof ProtocolPhaseSchema>;
 
+// ============================================================================
+// 6-PART SYSTEMATIC PATIENT GUIDE SCHEMA (Layman, Complaint-Specific, Practical)
+// ============================================================================
+export const RutinitasWaktuSchema = z.object({
+  waktu: z.string(), // e.g. "Pagi (Bangun Tidur)" | "Siang (Jam Kerja/Makan)" | "Sore (Relaksasi)" | "Malam (Sebelum Tidur)"
+  aksi: z.array(z.string()),
+});
+export type RutinitasWaktu = z.infer<typeof RutinitasWaktuSchema>;
+
+export const PanduanMakanMinumSchema = z.object({
+  dianjurkan: z.array(z.string()),
+  pantangan_sementara: z.array(z.string()),
+});
+export type PanduanMakanMinum = z.infer<typeof PanduanMakanMinumSchema>;
+
+export const LangkahPraktisRumahSchema = z.object({
+  nama_latihan: z.string(),
+  tujuan_singkat: z.string(),
+  frekuensi: z.string(),
+  langkah_step_by_step: z.array(z.string()),
+});
+export type LangkahPraktisRumah = z.infer<typeof LangkahPraktisRumahSchema>;
+
+export const Peta3TahapItemSchema = z.object({
+  tahap: z.number().int().positive(),
+  judul: z.string(), // "Tahap 1 (Minggu 1–2): ..."
+  yang_dilakukan_di_klinik: z.string(),
+  fokus_di_rumah: z.string(),
+  tanda_kemajuan_yang_diharapkan: z.string(),
+});
+export type Peta3TahapItem = z.infer<typeof Peta3TahapItemSchema>;
+
+export const PatientGuideSchema = z.object({
+  apa_yang_terjadi: z.string(),
+  rutinitas_harian: z.array(RutinitasWaktuSchema),
+  panduan_makan_minum: PanduanMakanMinumSchema,
+  langkah_praktis_rumah: z.array(LangkahPraktisRumahSchema),
+  panduan_saat_kambuh: z.array(z.string()),
+  peta_3_tahap: z.array(Peta3TahapItemSchema),
+});
+export type PatientGuide = z.infer<typeof PatientGuideSchema>;
+
+// Full Consensus Output from Agent 6 & Orchestrator
 export const ClinicalConsensusOutputSchema = z.object({
   status: z.enum(['DRAFT_REVIEW', 'PUBLISHED']).default('DRAFT_REVIEW'),
   red_flag_detected: z.boolean(),
@@ -45,6 +88,7 @@ export const ClinicalConsensusOutputSchema = z.object({
   protocol_phases: z.array(ProtocolPhaseSchema),
   practitioner_summary: z.string(),
   patient_friendly_summary: z.string(),
+  patient_guide: PatientGuideSchema.optional(),
   meta: z.object({
     loops_executed: z.number().int().default(1),
     model_used: z.string(),

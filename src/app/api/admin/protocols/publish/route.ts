@@ -8,6 +8,7 @@ const PublishProtocolSchema = z.object({
   protocol_id: z.string().uuid('ID Protokol tidak valid'),
   practitioner_summary: z.string().optional(),
   patient_friendly_summary: z.string().optional(),
+  patient_guide: z.any().optional(),
 });
 
 export async function POST(request: Request) {
@@ -16,6 +17,13 @@ export async function POST(request: Request) {
     const payload = PublishProtocolSchema.parse(json);
 
     const admin = createAdminClient();
+
+    // Fetch existing protocol to preserve final_protocol_json structure
+    const { data: existingProt } = await admin
+      .from('clinical_protocols')
+      .select('final_protocol_json')
+      .eq('id', payload.protocol_id)
+      .single();
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const updatePayload: any = {
@@ -28,6 +36,26 @@ export async function POST(request: Request) {
     }
     if (payload.patient_friendly_summary) {
       updatePayload.patient_friendly_summary = payload.patient_friendly_summary;
+    }
+
+    if (payload.patient_guide) {
+      const existingJson = existingProt?.final_protocol_json;
+      if (Array.isArray(existingJson)) {
+        updatePayload.final_protocol_json = {
+          phases: existingJson,
+          patient_guide: payload.patient_guide,
+        };
+      } else if (existingJson && typeof existingJson === 'object') {
+        updatePayload.final_protocol_json = {
+          ...(existingJson as Record<string, unknown>),
+          patient_guide: payload.patient_guide,
+        };
+      } else {
+        updatePayload.final_protocol_json = {
+          phases: [],
+          patient_guide: payload.patient_guide,
+        };
+      }
     }
 
     const { data: updated, error } = await admin
@@ -51,12 +79,9 @@ export async function POST(request: Request) {
     });
   } catch (err) {
     if (err instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: 'Validasi gagal', details: err.errors },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Validasi gagal', details: err.errors }, { status: 400 });
     }
     console.error('[Publish Protocol API] Unexpected error:', err);
-    return NextResponse.json({ error: 'Terjadi kesalahan sistem.' }, { status: 500 });
+    return NextResponse.json({ error: 'Terjadi kesalahan sistem saat menerbitkan protokol.' }, { status: 500 });
   }
 }
