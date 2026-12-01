@@ -135,6 +135,7 @@ export default function PatientExaminationRoomPage({
         .select('*')
         .eq('patient_id', patientId)
         .order('created_at', { ascending: false })
+        .limit(1)
         .maybeSingle();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const itk: any = rawItk;
@@ -155,6 +156,7 @@ export default function PatientExaminationRoomPage({
         .select('*, leads_triage(*)')
         .eq('patient_id', patientId)
         .order('created_at', { ascending: false })
+        .limit(1)
         .maybeSingle();
       setAppointment(appt);
 
@@ -164,6 +166,7 @@ export default function PatientExaminationRoomPage({
         .select('*')
         .eq('patient_id', patientId)
         .order('created_at', { ascending: false })
+        .limit(1)
         .maybeSingle();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const existingProt: any = rawProt;
@@ -176,12 +179,41 @@ export default function PatientExaminationRoomPage({
 
         let parsedPhases = [];
         let parsedGuide = undefined;
+        let storedMeta: {
+          generation_source?: 'GEMINI_LIVE' | 'LOCAL_FALLBACK';
+          model_used?: string;
+          fallback_reason?: string | null;
+        } | null = null;
+
         if (Array.isArray(existingProt.final_protocol_json)) {
           parsedPhases = existingProt.final_protocol_json;
         } else if (existingProt.final_protocol_json && typeof existingProt.final_protocol_json === 'object') {
           parsedPhases = existingProt.final_protocol_json.phases || [];
           parsedGuide = existingProt.final_protocol_json.patient_guide;
+          storedMeta = existingProt.final_protocol_json.meta || null;
         }
+
+        const hasCompleteGuide = Boolean(
+          parsedGuide &&
+            Array.isArray(parsedGuide.rutinitas_harian) &&
+            parsedGuide.rutinitas_harian.length > 0 &&
+            Array.isArray(parsedGuide.peta_3_tahap) &&
+            parsedGuide.peta_3_tahap.length > 0
+        );
+
+        const resolvedSource: 'GEMINI_LIVE' | 'LOCAL_FALLBACK' = storedMeta?.generation_source
+          ? storedMeta.generation_source
+          : 'LOCAL_FALLBACK';
+
+        const resolvedModel =
+          storedMeta?.model_used || existingProt.model_used || 'local-deterministic-engine';
+
+        const resolvedFallbackReason =
+          storedMeta?.fallback_reason !== undefined
+            ? storedMeta.fallback_reason
+            : hasCompleteGuide
+            ? 'Metadata sumber belum tercatat pada versi sebelumnya (klik Generate Ulang untuk verifikasi Gemini Live)'
+            : 'Format protokol versi lama (belum memiliki panduan 6-bagian)';
 
         setProtocolOutput({
           status: existingProt.status,
@@ -197,10 +229,10 @@ export default function PatientExaminationRoomPage({
           patient_guide: parsedGuide,
           meta: {
             loops_executed: existingProt.loops_executed || 1,
-            model_used: existingProt.model_used || 'gemini-flash-auto',
+            model_used: resolvedModel,
             total_cost_idr: 0,
-            generation_source: parsedGuide ? 'GEMINI_LIVE' : 'LOCAL_FALLBACK',
-            fallback_reason: parsedGuide ? null : 'Format protokol versi lama (perlu regenerate)',
+            generation_source: resolvedSource,
+            fallback_reason: resolvedSource === 'GEMINI_LIVE' ? null : resolvedFallbackReason,
           },
         });
       }
@@ -261,6 +293,7 @@ export default function PatientExaminationRoomPage({
     try {
       const res = await fetch('/api/agents/synthesize', {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           patient_id: patientId,
@@ -304,6 +337,7 @@ export default function PatientExaminationRoomPage({
     try {
       const res = await fetch('/api/admin/protocols/publish', {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           protocol_id: protocolId,
@@ -965,11 +999,11 @@ export default function PatientExaminationRoomPage({
                     </span>
                   ) : (
                     <span
-                      className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800"
+                      className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 px-2.5 py-0.5 text-[10px] font-bold text-amber-900"
                       title={protocolOutput.meta?.fallback_reason || 'Fallback lokal'}
                     >
                       <AlertCircle className="w-3 h-3 text-amber-600" />
-                      <span>⚠️ Mode Fallback Lokal ({protocolOutput.meta?.fallback_reason || 'Data Statis'})</span>
+                      <span>⚠️ Mode Fallback Lokal — Alasan: {protocolOutput.meta?.fallback_reason || 'Data Statis'}</span>
                     </span>
                   )}
                 </div>

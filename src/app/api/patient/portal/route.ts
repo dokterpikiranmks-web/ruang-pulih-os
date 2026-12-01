@@ -105,17 +105,24 @@ export async function GET(request: Request) {
       .order('logged_at', { ascending: true })
       .limit(30);
 
-    return NextResponse.json({
-      success: true,
-      patient: {
-        id: patient.id,
-        full_name: patient.full_name,
-        magic_token: patient.magic_token,
+    return NextResponse.json(
+      {
+        success: true,
+        patient: {
+          id: patient.id,
+          full_name: patient.full_name,
+          magic_token: patient.magic_token,
+        },
+        appointment: appointment || null,
+        protocol: protocolData,
+        progress_logs: rawLogs || [],
       },
-      appointment: appointment || null,
-      protocol: protocolData,
-      progress_logs: rawLogs || [],
-    });
+      {
+        headers: {
+          'Cache-Control': 'no-store, max-age=0',
+        },
+      }
+    );
   } catch (err) {
     console.error('[Patient Portal API] Error:', err);
     return NextResponse.json(

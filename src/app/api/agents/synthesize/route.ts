@@ -43,7 +43,10 @@ export async function POST(request: Request) {
       intakeQuery = intakeQuery.eq('id', payload.intake_id);
     }
 
-    const { data: intake } = await intakeQuery.order('created_at', { ascending: false }).maybeSingle();
+    const { data: intake } = await intakeQuery
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
     // 3. Fetch latest appointment & lead triage data (if available)
     const { data: appointment } = await admin
@@ -51,6 +54,7 @@ export async function POST(request: Request) {
       .select('id, lead_id, package_type, notes, leads_triage(*)')
       .eq('patient_id', payload.patient_id)
       .order('created_at', { ascending: false })
+      .limit(1)
       .maybeSingle();
 
     const lead = appointment?.leads_triage as unknown as {
@@ -98,10 +102,15 @@ export async function POST(request: Request) {
     });
 
     // 6. Save result to clinical_protocols table with status = 'DRAFT_REVIEW'
-    // Backward-compatible JSON: store both protocol_phases and patient_guide inside final_protocol_json
+    // Backward-compatible JSON: store protocol_phases, patient_guide, and diagnostic meta inside final_protocol_json
     const storedFinalProtocol = {
       phases: consensusOutput.protocol_phases,
       patient_guide: consensusOutput.patient_guide,
+      meta: {
+        generation_source: consensusOutput.meta.generation_source,
+        model_used: consensusOutput.meta.model_used,
+        fallback_reason: consensusOutput.meta.fallback_reason || null,
+      },
     };
 
     const { data: savedProtocol, error: saveError } = await admin

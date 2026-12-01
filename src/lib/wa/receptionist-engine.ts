@@ -11,15 +11,13 @@ import { callGeminiJSON } from '@/lib/gemini/client';
 import { normalizeIndonesianPhone } from '@/lib/utils/phone';
 import {
   calculateDaySlots,
-  calculateWAFollowUpTriggers,
   formatWITADate,
   formatWITADateTime,
-  formatWITATime,
   getWITAParts,
   createWITAISOString,
   DAILY_SLOT_STARTS,
 } from '@/lib/utils/timezone';
-import { evaluateReminderEligibility } from '@/lib/wa/reminder-guard';
+import { buildPreVisitReminderInserts } from '@/lib/wa/reminders';
 
 export const DEFAULT_TRIGGER_KEYWORDS = [
   'totok',
@@ -340,72 +338,19 @@ export async function executeAutoBooking(params: {
 
   const appointmentId = appt.id;
   const nowMs = Date.now();
-  const triggers = calculateWAFollowUpTriggers(params.slotStart);
   const formattedDateTime = formatWITADateTime(slotStartDate);
-  const formattedTime = formatWITATime(slotStartDate);
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ruang-pulih-os.vercel.app';
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com';
   const intakeUrl = `${baseUrl}/intake/${magicToken}`;
 
-  // 4. Enqueue reminders to wa_queue
-  const queueInserts: Array<{
-    appointment_id: string;
-    patient_id: string;
-    trigger_type: 'H_MINUS_1' | 'H_MINUS_2H';
-    scheduled_for: string;
-    message_body: string;
-    status: 'PENDING';
-    retry_count: number;
-  }> = [];
-
-  // Check H_MINUS_1 eligibility
-  const h1Eval = evaluateReminderEligibility({
-    triggerType: 'H_MINUS_1',
-    appointment: {
-      id: appointmentId,
-      slot_start: params.slotStart,
-      slot_end: slotEndIso,
-      status: 'BOOKED',
-    },
-    hasPriorSent: false,
+  // 4. Enqueue reminders to wa_queue using shared deterministic reminder builder
+  const queueInserts = buildPreVisitReminderInserts({
+    appointmentId,
+    patientId,
+    fullName: params.fullName,
+    slotStart: params.slotStart,
     nowMs,
+    hasBookingTicket: true,
   });
-
-  if (h1Eval.eligible || h1Eval.action === 'DEFER') {
-    queueInserts.push({
-      appointment_id: appointmentId,
-      patient_id: patientId,
-      trigger_type: 'H_MINUS_1',
-      scheduled_for: triggers.hMinus1,
-      message_body: `Halo *${params.fullName}*, mengingatkan jadwal terapi di Ruang Pulih Makassar besok:\n\n📅 *Waktu:* Besok pukul ${formattedTime}\n📍 *Lokasi:* Jl. Batua Raya 10B No. 9, Makassar\n\nMohon hadir 10 menit lebih awal. Jika berhalangan hadir, silakan balas pesan ini agar slot dapat dialihkan. Terima kasih!`,
-      status: 'PENDING',
-      retry_count: 0,
-    });
-  }
-
-  // Check H_MINUS_2H eligibility
-  const h2Eval = evaluateReminderEligibility({
-    triggerType: 'H_MINUS_2H',
-    appointment: {
-      id: appointmentId,
-      slot_start: params.slotStart,
-      slot_end: slotEndIso,
-      status: 'BOOKED',
-    },
-    hasPriorSent: false,
-    nowMs,
-  });
-
-  if (h2Eval.eligible || h2Eval.action === 'DEFER') {
-    queueInserts.push({
-      appointment_id: appointmentId,
-      patient_id: patientId,
-      trigger_type: 'H_MINUS_2H',
-      scheduled_for: triggers.hMinus2h,
-      message_body: `Halo *${params.fullName}*, pengingat keberangkatan: Sesi terapi Anda di Ruang Pulih Makassar akan dimulai dalam 2 jam (pukul ${formattedTime}).\n\nRuangan dan praktisi kami di Jl. Batua Raya 10B No. 9 Makassar siap menyambut Anda. Hati-hati di jalan!`,
-      status: 'PENDING',
-      retry_count: 0,
-    });
-  }
 
   if (queueInserts.length > 0) {
     await admin.from('wa_queue').insert(queueInserts);

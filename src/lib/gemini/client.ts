@@ -35,6 +35,7 @@ export const EXCLUDED_MODEL_KEYWORDS = [
   'transcribe',
   'image',
   'customtools',
+  'nano-banana',
 ];
 
 const DISCOVERY_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -341,9 +342,9 @@ export async function discoverModelCandidates(
         return !EXCLUDED_MODEL_KEYWORDS.some((kw) => lower.includes(kw));
       });
 
-    // Partition Flash candidates
+    // Partition Flash candidates (exclude omni-* from primary standard tier due to strict quota limits)
     const flashStandard = validModels
-      .filter((m) => m.includes('flash') && !m.includes('flash-lite') && !m.includes('latest'))
+      .filter((m) => m.includes('flash') && !m.includes('flash-lite') && !m.includes('latest') && !m.includes('omni'))
       .sort(compareModelPriority);
 
     const flashLite = validModels
@@ -355,7 +356,7 @@ export async function discoverModelCandidates(
       .sort(compareModelPriority);
 
     const otherValid = validModels
-      .filter((m) => !m.includes('flash') && !m.includes('pro'))
+      .filter((m) => (!m.includes('flash') && !m.includes('pro')) || m.includes('omni'))
       .sort(compareModelPriority);
 
     const flashCandidates = Array.from(
@@ -397,12 +398,19 @@ export async function discoverModelCandidates(
  */
 export async function getPrioritizedCandidateList(
   tier: ModelTier = 'flash',
-  apiKeyOverride?: string
+  apiKeyOverride?: string,
+  preferFast: boolean = false
 ): Promise<string[]> {
   const discovered = await discoverModelCandidates(tier, apiKeyOverride);
   const verifiedActive = getVerifiedActiveModel(tier);
 
   let ordered = [...discovered];
+  if (preferFast && tier === 'flash') {
+    const fastLite = ordered.filter((m) => m.includes('flash-lite'));
+    const previewOrOtherFlash = ordered.filter((m) => !m.includes('flash-lite'));
+    ordered = [...fastLite, ...previewOrOtherFlash];
+  }
+
   if (verifiedActive && ordered.includes(verifiedActive)) {
     ordered = [verifiedActive, ...ordered.filter((m) => m !== verifiedActive)];
   }
@@ -414,10 +422,10 @@ export async function getPrioritizedCandidateList(
   if (healthy.length === 0) {
     console.warn(`[Gemini Client] All candidates for tier '${tier}' were in cooldown. Resetting cooldowns.`);
     unhealthyModels.clear();
-    return ordered.slice(0, 5);
+    return ordered.slice(0, 10);
   }
 
-  return healthy.slice(0, 5);
+  return healthy.slice(0, 10);
 }
 
 /**
@@ -463,6 +471,8 @@ export interface CallGeminiJSONOptions<T> {
   modelOverride?: string;
   temperature?: number;
   maxOutputTokens?: number;
+  timeoutMs?: number;
+  preferFast?: boolean;
 }
 
 export interface GeminiJSONResponse<T> {
@@ -497,10 +507,10 @@ export async function callGeminiJSON<T>(
   // Build candidate chain
   let candidatesToTry: string[] = [];
   if (options.modelOverride) {
-    const fallbacks = await getPrioritizedCandidateList(tier, apiKey);
-    candidatesToTry = Array.from(new Set([options.modelOverride, ...fallbacks])).slice(0, 5);
+    const fallbacks = await getPrioritizedCandidateList(tier, apiKey, Boolean(options.preferFast));
+    candidatesToTry = Array.from(new Set([options.modelOverride, ...fallbacks])).slice(0, 10);
   } else {
-    candidatesToTry = await getPrioritizedCandidateList(tier, apiKey);
+    candidatesToTry = await getPrioritizedCandidateList(tier, apiKey, Boolean(options.preferFast));
   }
 
   const contents = options.contents || [
@@ -530,7 +540,8 @@ export async function callGeminiJSON<T>(
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent?key=${apiKey}`;
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000); // 12-second strict abort per candidate
+      const candidateTimeoutMs = options.timeoutMs ?? 15000;
+      const timeoutId = setTimeout(() => controller.abort(), candidateTimeoutMs);
 
       let response: Response;
       try {

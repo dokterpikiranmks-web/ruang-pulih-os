@@ -24,6 +24,8 @@ export async function POST(request: Request) {
       .from('patient_intakes')
       .select('id, confidence_score')
       .eq('patient_id', payload.patient_id)
+      .order('created_at', { ascending: false })
+      .limit(1)
       .maybeSingle();
 
     const vitalsData = {

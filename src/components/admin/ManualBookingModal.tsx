@@ -514,10 +514,10 @@ export default function ManualBookingModal({
                 <div className="text-xs">
                   <span className="font-bold text-blue-950 flex items-center gap-1">
                     <Send className="h-3 w-3 text-blue-600" />
-                    Kirim tiket & pengingat jadwal otomatis via WhatsApp
+                    Kirim tiket konfirmasi jadwal langsung via WhatsApp
                   </span>
                   <p className="text-[11px] text-blue-800/80 mt-0.5">
-                    Tiket konfirmasi jadwal dan pengingat H-1 / H-2 jam akan langsung dijadwalkan ke nomor WhatsApp pasien. Uncheck jika ingin booking senyap tanpa notifikasi WA.
+                    Tiket konfirmasi langsung dikirim ke WhatsApp pasien saat disimpan. Pengingat otomatis H-1 & H-2 jam tetap dijadwalkan untuk semua booking aktif.
                   </p>
                 </div>
               </label>

@@ -15,6 +15,7 @@ import { signPatientSession, verifyPatientSession } from '../src/lib/patient/aut
 import { runAgent7Monitor } from '../src/lib/agents/agent7-monitor.ts';
 import { getWITAParts, createWITAISOString } from '../src/lib/utils/timezone.ts';
 import { evaluateReminderEligibility } from '../src/lib/wa/reminder-guard.ts';
+import { buildPreVisitReminderInserts } from '../src/lib/wa/reminders.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -675,6 +676,87 @@ const resDuplicateH2 = evaluateReminderEligibility({
   nowMs: timeH2Pagi,
 });
 assert(resDuplicateH2.eligible === false && resDuplicateH2.action === 'CANCEL', 'Anti-Duplikat: Reminder H-2 jam yang sudah pernah terkirim wajib CANCEL');
+
+// 7. Skenario 7: Jendela Baru H-2 Jam (60-165 menit) & Hard Block <= 30 menit + Sleep Hours H-1
+const time75MinBefore = new Date(new Date(slotSore).getTime() - 75 * 60 * 1000).getTime(); // 14:45 WITA (terlambat cron 45 mnt)
+const res75Min = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptSore,
+  hasPriorSent: false,
+  nowMs: time75MinBefore,
+});
+assert(res75Min.eligible === true && res75Min.action === 'SEND', 'Jendela H-2 jam 60-165 mnt: 75 menit sebelum sesi (telat cron 45 mnt) tetap SEND');
+
+const time160MinBefore = new Date(new Date(slotSore).getTime() - 160 * 60 * 1000).getTime(); // 13:20 WITA
+const res160Min = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptSore,
+  hasPriorSent: false,
+  nowMs: time160MinBefore,
+});
+assert(res160Min.eligible === true && res160Min.action === 'SEND', 'Jendela H-2 jam 60-165 mnt: 160 menit sebelum sesi tetap SEND');
+
+const time25MinBefore = new Date(new Date(slotSore).getTime() - 25 * 60 * 1000).getTime(); // 15:35 WITA
+const res25Min = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_2H',
+  appointment: apptSore,
+  hasPriorSent: false,
+  nowMs: time25MinBefore,
+});
+assert(res25Min.eligible === false && res25Min.action === 'CANCEL', 'Hard Guardrail <= 30 menit: 25 menit sebelum sesi wajib CANCEL');
+
+const timeMidnightH1 = new Date('2026-12-04T15:30:00Z').getTime(); // 23:30 WITA malam H-1 (jam tidur)
+const resMidnightH1 = evaluateReminderEligibility({
+  triggerType: 'H_MINUS_1',
+  appointment: apptMalam,
+  hasPriorSent: false,
+  nowMs: timeMidnightH1,
+});
+assert(resMidnightH1.eligible === false && resMidnightH1.action === 'DEFER', 'Anti-Jam Tidur: Jam 23:30 WITA malam wajib DEFER pada H-1');
+
+// 8. Skenario 8: Auto-Enqueue Konsisten untuk Booking Manual /admin (baik send_wa_notification true maupun false)
+const nowBookHMinus2 = new Date('2026-12-03T02:00:00Z').getTime(); // 10:00 WITA (2 hari sebelum 5 Des)
+const manualWithTicket = buildPreVisitReminderInserts({
+  appointmentId: 'appt-manual-1',
+  patientId: 'patient-1',
+  fullName: 'Pak Budi',
+  slotStart: slotPagi,
+  nowMs: nowBookHMinus2,
+  hasBookingTicket: true,
+});
+assert(
+  manualWithTicket.some((r) => r.trigger_type === 'H_MINUS_1') &&
+  manualWithTicket.some((r) => r.trigger_type === 'H_MINUS_2H'),
+  'Booking manual /admin (send_wa_notification=true) otomatis membuat baris H_MINUS_1 & H_MINUS_2H'
+);
+
+const manualSilent = buildPreVisitReminderInserts({
+  appointmentId: 'appt-manual-2',
+  patientId: 'patient-2',
+  fullName: 'Ibu Ani',
+  slotStart: slotPagi,
+  nowMs: nowBookHMinus2,
+  hasBookingTicket: false,
+});
+assert(
+  manualSilent.some((r) => r.trigger_type === 'H_MINUS_1') &&
+  manualSilent.some((r) => r.trigger_type === 'H_MINUS_2H'),
+  'Booking manual /admin silent mode (send_wa_notification=false) tetap otomatis membuat baris H_MINUS_1 & H_MINUS_2H'
+);
+
+const sameDayBooking = buildPreVisitReminderInserts({
+  appointmentId: 'appt-hari-h',
+  patientId: 'patient-3',
+  fullName: 'Pak Hasan',
+  slotStart: slotMalam,
+  nowMs: new Date('2026-12-05T01:00:00Z').getTime(), // 09:00 WITA di hari yang sama
+  hasBookingTicket: true,
+});
+assert(
+  !sameDayBooking.some((r) => r.trigger_type === 'H_MINUS_1') &&
+  sameDayBooking.some((r) => r.trigger_type === 'H_MINUS_2H'),
+  'Booking Hari-H WITA: skip H_MINUS_1 dan tetap buat H_MINUS_2H'
+);
 
 
 // -----------------------------------------------------------------------------

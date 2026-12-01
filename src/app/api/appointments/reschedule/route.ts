@@ -2,13 +2,15 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/server';
 import {
-  calculateWAFollowUpTriggers,
   formatWITADateTime,
-  formatWITATime,
   getWITAParts,
   createWITAISOString,
 } from '@/lib/utils/timezone';
 import { sendWhatsAppViaFonnte } from '@/lib/wa/fonnte';
+import {
+  buildPreVisitReminderInserts,
+  type WAQueueInsertRow,
+} from '@/lib/wa/reminders';
 
 export const dynamic = 'force-dynamic';
 
@@ -116,9 +118,7 @@ export async function POST(request: Request) {
       .eq('status', 'PENDING');
 
     // 5. Enqueue new WA notifications for the rescheduled appointment
-    const triggers = calculateWAFollowUpTriggers(payload.new_slot_start);
     const formattedDateTime = formatWITADateTime(newStartDate);
-    const formattedTime = formatWITATime(newStartDate);
     const nowMs = Date.now();
 
     const gmapsUrl =
@@ -138,15 +138,7 @@ Silakan lengkapi pra-pemeriksaan mandiri Anda sebelum hadir:
 
 Sampai jumpa di Ruang Pulih Makassar!`;
 
-    const newWaQueue: Array<{
-      appointment_id: string;
-      patient_id: string;
-      trigger_type: 'BOOKING' | 'H_MINUS_1' | 'H_MINUS_2H';
-      scheduled_for: string;
-      message_body: string;
-      status: 'PENDING';
-      retry_count: number;
-    }> = [
+    const newWaQueue: WAQueueInsertRow[] = [
       {
         appointment_id: payload.appointment_id,
         patient_id: patient.id,
@@ -156,43 +148,16 @@ Sampai jumpa di Ruang Pulih Makassar!`;
         status: 'PENDING',
         retry_count: 0,
       },
+      ...buildPreVisitReminderInserts({
+        appointmentId: payload.appointment_id,
+        patientId: patient.id,
+        fullName: patient.full_name,
+        slotStart: payload.new_slot_start,
+        nowMs,
+        gmapsUrl,
+        hasBookingTicket: true,
+      }),
     ];
-
-    // H_MINUS_1 (only if in future AND not same-day Hari-H in WITA)
-    const apptParts = getWITAParts(newStartDate);
-    const nowParts = getWITAParts(nowMs);
-    const isSameDayWITA =
-      apptParts.year === nowParts.year &&
-      apptParts.month === nowParts.month &&
-      apptParts.day === nowParts.day;
-
-    const hMinus1Ms = new Date(triggers.hMinus1).getTime();
-    if (!isSameDayWITA && hMinus1Ms > nowMs) {
-      newWaQueue.push({
-        appointment_id: payload.appointment_id,
-        patient_id: patient.id,
-        trigger_type: 'H_MINUS_1',
-        scheduled_for: triggers.hMinus1,
-        message_body: `Halo *${patient.full_name}*, pengingat jadwal baru Anda besok di Ruang Pulih Makassar pukul ${formattedTime}. Mohon konfirmasi kehadiran Anda.`,
-        status: 'PENDING',
-        retry_count: 0,
-      });
-    }
-
-    // H_MINUS_2H (only if in future AND at least 30 minutes before slot_start)
-    const hMinus2hMs = new Date(triggers.hMinus2h).getTime();
-    const diffMinutesToSlot = (newStartDate.getTime() - nowMs) / 60000;
-    if (hMinus2hMs > nowMs && diffMinutesToSlot > 30) {
-      newWaQueue.push({
-        appointment_id: payload.appointment_id,
-        patient_id: patient.id,
-        trigger_type: 'H_MINUS_2H',
-        scheduled_for: triggers.hMinus2h,
-        message_body: `Halo *${patient.full_name}*, pengingat: Sesi terapi baru Anda akan dimulai dalam 2 jam (pukul ${formattedTime}) di Jl. Batua Raya 10B No. 9 Makassar.`,
-        status: 'PENDING',
-        retry_count: 0,
-      });
-    }
 
     let rescheduleQueueId: string | null = null;
     try {

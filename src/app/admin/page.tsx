@@ -22,6 +22,8 @@ import {
   Plus,
   Pencil,
   Bot,
+  BellRing,
+  RefreshCw,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
@@ -116,6 +118,19 @@ export default function AdminDashboardPage() {
   const [isManualBookingOpen, setIsManualBookingOpen] = useState(false);
   const [editingAppointment, setEditingAppointment] = useState<AppointmentRecord | null>(null);
 
+  // WA Reminder Queue Status & Manual Trigger
+  const [waQueueStatus, setWaQueueStatus] = useState<{
+    pending_total: number;
+    pending_reminders_today_tomorrow: number;
+    pending_h_minus_1: number;
+    pending_h_minus_2h: number;
+    pending_error_count: number;
+    sent_24h_count: number;
+    missing_reminders_count: number;
+  } | null>(null);
+  const [isCheckingWaQueue, setIsCheckingWaQueue] = useState(false);
+  const [waCheckResultMsg, setWaCheckResultMsg] = useState<string | null>(null);
+
   const fetchDashboardData = useCallback(async () => {
     setIsLoading(true);
     const supabase = createClient();
@@ -186,20 +201,59 @@ export default function AdminDashboardPage() {
         .limit(10);
       setInternalReviews((revData || []) as any[]);
 
-      // 5. Fetch failed WA queue items
+      // 5. Fetch failed or retrying WA queue items
       const { data: failData } = await supabase
         .from('wa_queue')
-        .select('id, trigger_type, message_body, last_error, scheduled_for, retry_count, patients(full_name, whatsapp)')
-        .eq('status', 'FAILED')
+        .select('id, trigger_type, message_body, last_error, scheduled_for, retry_count, status, patients(full_name, whatsapp)')
+        .or('status.eq.FAILED,and(status.eq.PENDING,retry_count.gt.0)')
         .order('scheduled_for', { ascending: false })
         .limit(10);
       setFailedWaQueue((failData || []) as any[]);
+
+      // 6. Fetch live WA reminder queue status summary
+      try {
+        const qRes = await fetch('/api/admin/wa-queue/status', { cache: 'no-store' });
+        if (qRes.ok) {
+          const qData = await qRes.json();
+          if (qData.success) {
+            setWaQueueStatus(qData);
+          }
+        }
+      } catch (qErr) {
+        console.warn('[Admin] Failed to fetch WA queue status:', qErr);
+      }
     } catch (err) {
       console.warn('[Admin] Failed to fetch data:', err);
     } finally {
       setIsLoading(false);
     }
   }, []);
+
+  const handleRunWaQueueCheck = async () => {
+    setIsCheckingWaQueue(true);
+    setWaCheckResultMsg(null);
+    try {
+      const res = await fetch('/api/admin/wa-queue/trigger', {
+        method: 'POST',
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal menjalankan pengecekan reminder WA.');
+      }
+      const backfillInfo = data.backfill?.inserted_rows
+        ? ` | Backfill: +${data.backfill.inserted_rows} baris`
+        : '';
+      setWaCheckResultMsg(
+        `Cek selesai — Diproses: ${data.processed_count ?? 0}, Terkirim: ${data.sent_count ?? 0}, Ditunda (belum waktunya): ${data.deferred_count ?? 0}, Dibatalkan: ${data.cancelled_count ?? 0}, Gagal: ${data.failed_count ?? 0}${backfillInfo}`
+      );
+      await fetchDashboardData();
+    } catch (err) {
+      setWaCheckResultMsg(`Gagal: ${(err as Error).message}`);
+    } finally {
+      setIsCheckingWaQueue(false);
+    }
+  };
 
   useEffect(() => {
     fetchDashboardData();
@@ -362,6 +416,65 @@ export default function AdminDashboardPage() {
             </div>
             <div className="mt-1 text-[11px] text-gray-400">Pelacak biaya Gemini real-time</div>
           </div>
+        </div>
+
+        {/* WA Reminder Queue Monitor & 1-Click Check */}
+        <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <BellRing className="h-4 w-4 text-emerald-700" />
+                <h2 className="text-sm font-bold text-klinik-primary">
+                  Monitor Antrean Pengingat WA (H-1 & H-2 Jam WITA)
+                </h2>
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                  PENDING Hari Ini/Besok: {waQueueStatus?.pending_reminders_today_tomorrow ?? 0}
+                  {waQueueStatus ? ` (H-1: ${waQueueStatus.pending_h_minus_1} • H-2j: ${waQueueStatus.pending_h_minus_2h})` : ''}
+                </span>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                  Terkirim 24j: {waQueueStatus?.sent_24h_count ?? 0}
+                </span>
+                {(waQueueStatus?.pending_error_count ?? 0) > 0 && (
+                  <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
+                    ⚠ Retry/Error: {waQueueStatus?.pending_error_count}
+                  </span>
+                )}
+                {(waQueueStatus?.missing_reminders_count ?? 0) > 0 && (
+                  <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                    Jadwal Tanpa Reminder: {waQueueStatus?.missing_reminders_count}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-klinik-muted">
+                Total antrean PENDING aktif: <strong>{waQueueStatus?.pending_total ?? 0}</strong> pesan. Jendela kirim presisi: H-1 (16:00–21:59 WITA) & H-2 jam (60–165 menit sebelum sesi).
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleRunWaQueueCheck}
+              disabled={isCheckingWaQueue}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition disabled:opacity-50 shrink-0"
+            >
+              {isCheckingWaQueue ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Memeriksa & Mengirim...</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Jalankan Cek Reminder Sekarang</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {waCheckResultMsg && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-medium text-emerald-900">
+              {waCheckResultMsg}
+            </div>
+          )}
         </div>
 
         {/* Appointments Queue Table */}

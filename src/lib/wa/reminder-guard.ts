@@ -33,21 +33,23 @@ export interface ReminderGuardDecision {
 /**
  * 3 Hard Guardrails + Strict WITA Windows Evaluation:
  *
- * 1. Rem Status: ONLY 'BOOKED' or 'CONFIRMED' appointments can receive pre-visit reminders.
- *    Any 'COMPLETED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW', 'RESCHEDULED' must be cancelled.
+ * 1. Rem Status: Active scheduled statuses ('BOOKED', 'CONFIRMED', 'PENDING', 'SCHEDULED')
+ *    can receive pre-visit reminders. Any 'COMPLETED', 'CHECKED_IN', 'CANCELLED', 'NO_SHOW',
+ *    or 'RESCHEDULED' must be cancelled immediately.
  * 2. Rem Waktu Lewat (Anti-Late Send):
- *    If diffMinutes <= 15 (less than 15 min before session, or session started/passed),
+ *    If diffMinutes <= 30 (30 min or less before session, or session started/passed),
  *    MUST CANCEL immediately — NEVER SEND.
  * 3. Anti-Duplikat (Idempotency):
  *    If hasPriorSent is true for this appointment and trigger_type, CANCEL.
  * 4. Jendela Presisi WITA:
- *    - H_MINUS_2H: Strict window of 90 to 150 minutes before slot_start.
- *      If > 150 min -> DEFER (not ready yet).
- *      If < 90 min -> CANCEL (window missed, do not send late).
- *    - H_MINUS_1: Sent 1 day before appointment date (14 to 32 hours before session).
+ *    - H_MINUS_2H: Safe window of 60 to 165 minutes before slot_start.
+ *      If > 165 min -> DEFER (not ready yet).
+ *      If < 60 min -> CANCEL (window missed, do not send late).
+ *    - H_MINUS_1: Sent on H-1 evening WITA (16:00–21:59 WITA, 12 to 30 hours before session).
  *      If booked on Hari-H (same day) -> CANCEL.
- *      If diffMinutes < 14 hours (too late/morning of session) -> CANCEL.
- *      If diffMinutes > 36 hours -> DEFER.
+ *      If diffMinutes < 12 hours (morning of session / too late) -> CANCEL.
+ *      If sleep hours (22:00–05:59 WITA) or before 16:00 WITA -> DEFER.
+ *      If diffMinutes > 30 hours -> DEFER.
  */
 export function evaluateReminderEligibility(input: ReminderGuardInput): ReminderGuardDecision {
   const { triggerType, appointment, hasPriorSent } = input;
@@ -65,11 +67,12 @@ export function evaluateReminderEligibility(input: ReminderGuardInput): Reminder
         };
       }
       if (appointment) {
-        if (appointment.status === 'CANCELLED' || appointment.status === 'NO_SHOW') {
+        const normalizedStatus = String(appointment.status || '').toUpperCase().trim();
+        if (normalizedStatus === 'CANCELLED' || normalizedStatus === 'NO_SHOW') {
           return {
             eligible: false,
             action: 'CANCEL',
-            reason: `Appointment berstatus ${appointment.status}. Konfirmasi booking dibatalkan.`,
+            reason: `Appointment berstatus ${normalizedStatus}. Konfirmasi booking dibatalkan.`,
           };
         }
         const slotEndMs = new Date(appointment.slot_end).getTime();
@@ -93,7 +96,8 @@ export function evaluateReminderEligibility(input: ReminderGuardInput): Reminder
           reason: 'Duplikat pesan POST_REVIEW terdeteksi (sudah pernah terkirim).',
         };
       }
-      if (appointment && appointment.status !== 'COMPLETED') {
+      const normalizedStatus = appointment ? String(appointment.status || '').toUpperCase().trim() : '';
+      if (appointment && normalizedStatus !== 'COMPLETED') {
         return {
           eligible: false,
           action: 'CANCEL',
@@ -126,8 +130,17 @@ export function evaluateReminderEligibility(input: ReminderGuardInput): Reminder
   }
 
   // 2. HARD GUARDRAIL 1: Rem Status
-  const activeStatuses = ['BOOKED', 'CONFIRMED'];
-  if (!activeStatuses.includes(appointment.status)) {
+  const normalizedStatus = String(appointment.status || '').toUpperCase().trim();
+  const blockedStatuses = new Set([
+    'COMPLETED',
+    'CHECKED_IN',
+    'CANCELLED',
+    'NO_SHOW',
+    'RESCHEDULED',
+  ]);
+  const activeStatuses = new Set(['BOOKED', 'CONFIRMED', 'PENDING', 'SCHEDULED']);
+
+  if (blockedStatuses.has(normalizedStatus) || !activeStatuses.has(normalizedStatus)) {
     return {
       eligible: false,
       action: 'CANCEL',
@@ -158,43 +171,43 @@ export function evaluateReminderEligibility(input: ReminderGuardInput): Reminder
   const diffMinutes = diffMs / (60 * 1000);
 
   // 4. HARD GUARDRAIL 2: Rem Waktu Lewat (Anti-Late Send)
-  // If session starts in <= 15 minutes, or already started/passed, NEVER SEND.
-  if (diffMinutes <= 15) {
+  // If session starts in <= 30 minutes, or already started/passed, NEVER SEND.
+  if (diffMinutes <= 30) {
     return {
       eligible: false,
       action: 'CANCEL',
       diffMinutes,
-      reason: `Rem Waktu Lewat: Sesi dimulai dalam ${Math.round(diffMinutes)} menit (<= 15 menit) atau jadwal sudah lewat. WAJIB SKIP / CANCEL agar pasien tidak terganggu.`,
+      reason: `Rem Waktu Lewat: Sesi dimulai dalam ${Math.round(diffMinutes)} menit (<= 30 menit) atau jadwal sudah lewat. WAJIB SKIP / CANCEL agar pasien tidak terganggu.`,
     };
   }
 
   // 5. JENDELA PENGIRIMAN: H_MINUS_2H
   if (triggerType === 'H_MINUS_2H') {
-    // Window rule: Strictly 90 minutes to 150 minutes before session
-    if (diffMinutes > 150) {
+    // Window rule: 60 to 165 minutes before session (tolerates minor cron drift while blocking <= 30m or too early)
+    if (diffMinutes > 165) {
       return {
         eligible: false,
         action: 'DEFER',
         diffMinutes,
-        reason: `Belum masuk jendela H-2 jam (masih ${Math.round(diffMinutes)} menit sebelum sesi; jendela valid: 90-150 menit). Ditunda ke siklus berikutnya.`,
+        reason: `Belum masuk jendela H-2 jam (masih ${Math.round(diffMinutes)} menit sebelum sesi; jendela valid: 60-165 menit). Ditunda ke siklus berikutnya.`,
       };
     }
 
-    if (diffMinutes < 90) {
+    if (diffMinutes < 60) {
       return {
         eligible: false,
         action: 'CANCEL',
         diffMinutes,
-        reason: `Jendela pengiriman H-2 jam telah terlewat (tersisa ${Math.round(diffMinutes)} menit < 90 menit). Dibatalkan agar tidak mengirim telat ke pasien.`,
+        reason: `Jendela pengiriman H-2 jam telah terlewat (tersisa ${Math.round(diffMinutes)} menit < 60 menit). Dibatalkan agar tidak mengirim telat ke pasien.`,
       };
     }
 
-    // Within [90, 150] minutes
+    // Within [60, 165] minutes
     return {
       eligible: true,
       action: 'SEND',
       diffMinutes,
-      reason: `Presisi H-2 jam terpenuhi: ${Math.round(diffMinutes)} menit sebelum sesi terapi (jendela: 90-150 menit).`,
+      reason: `Presisi H-2 jam terpenuhi: ${Math.round(diffMinutes)} menit sebelum sesi terapi (jendela: 60-165 menit).`,
     };
   }
 
@@ -235,33 +248,51 @@ export function evaluateReminderEligibility(input: ReminderGuardInput): Reminder
       }
     }
 
-    // Rule C: Expiration check: Less than 14 hours before session
-    // (e.g. cron is running on the morning of the appointment)
-    if (diffMinutes < 14 * 60) {
+    // Rule C: Expiration check: Less than 12 hours before session
+    if (diffMinutes < 12 * 60) {
       return {
         eligible: false,
         action: 'CANCEL',
         diffMinutes,
-        reason: `Jendela H-1 telah lewat (tersisa ${Math.round(diffMinutes / 60)} jam menuju sesi, kurang dari batas 14 jam). Dibatalkan.`,
+        reason: `Jendela H-1 telah lewat (tersisa ${Math.round(diffMinutes / 60)} jam menuju sesi, kurang dari batas 12 jam). Dibatalkan.`,
       };
     }
 
-    // Rule D: Too early check: More than 36 hours before session
-    if (diffMinutes > 36 * 60) {
+    // Rule D: Too early check: More than 30 hours before session
+    if (diffMinutes > 30 * 60) {
       return {
         eligible: false,
         action: 'DEFER',
         diffMinutes,
-        reason: `Belum masuk jendela H-1 (masih ${Math.round(diffMinutes / 60)} jam sebelum sesi). Ditunda ke siklus berikutnya.`,
+        reason: `Belum masuk jendela H-1 (masih ${Math.round(diffMinutes / 60)} jam sebelum sesi; jendela valid: 12-30 jam). Ditunda ke siklus berikutnya.`,
       };
     }
 
-    // Eligible H-1 window: 14 to 36 hours before session, on calendar day before session in WITA
+    // Rule E: Sleep hours & daytime guard in WITA (only send H-1 in afternoon/evening 16:00-21:59 WITA)
+    if (nowParts.hour >= 22 || nowParts.hour < 6) {
+      return {
+        eligible: false,
+        action: 'DEFER',
+        diffMinutes,
+        reason: `Jam tidur malam WITA (${String(nowParts.hour).padStart(2, '0')}:${String(nowParts.minute).padStart(2, '0')} WITA). Reminder H-1 ditunda agar tidak mengganggu istirahat pasien.`,
+      };
+    }
+
+    if (nowParts.hour < 16) {
+      return {
+        eligible: false,
+        action: 'DEFER',
+        diffMinutes,
+        reason: `Belum masuk jendela sore/malam H-1 (saat ini pukul ${String(nowParts.hour).padStart(2, '0')}:${String(nowParts.minute).padStart(2, '0')} WITA; target: 16:00-21:59 WITA). Ditunda.`,
+      };
+    }
+
+    // Eligible H-1 window: 12 to 30 hours before session, and 16:00-21:59 WITA on day before session
     return {
       eligible: true,
       action: 'SEND',
       diffMinutes,
-      reason: `Presisi H-1 terpenuhi: ${Math.round(diffMinutes / 60)} jam sebelum sesi terapi besok di WITA.`,
+      reason: `Presisi H-1 terpenuhi: ${Math.round(diffMinutes / 60)} jam sebelum sesi terapi besok di WITA (pukul ${String(nowParts.hour).padStart(2, '0')}:${String(nowParts.minute).padStart(2, '0')} WITA).`,
     };
   }
 

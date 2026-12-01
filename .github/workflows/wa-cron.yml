@@ -31,26 +31,48 @@ jobs:
             exit 1
           fi
 
-          # Strip trailing slash to guarantee clean URL (//api/cron/...)
-          BASE_URL="${RAW_APP_URL%/}"
-          TARGET_ENDPOINT="${BASE_URL}/api/cron/process-wa-queue"
+          # Normalize APP_URL: enforce https:// protocol and strip trailing slash
+          CLEAN_URL="${RAW_APP_URL%/}"
+          if [[ "$CLEAN_URL" != https://* && "$CLEAN_URL" != http://* ]]; then
+            CLEAN_URL="https://${CLEAN_URL}"
+          elif [[ "$CLEAN_URL" == http://* ]]; then
+            echo "::warning::APP_URL memakai http://, memaksa upgrade ke https:// agar tidak kena redirect 308."
+            CLEAN_URL="https://${CLEAN_URL#http://}"
+          fi
+
+          if [[ "$CLEAN_URL" == *"localhost"* || "$CLEAN_URL" == *"127.0.0.1"* ]]; then
+            echo "::error::APP_URL tidak valid untuk produksi ($CLEAN_URL)."
+            exit 1
+          fi
+
+          TARGET_ENDPOINT="${CLEAN_URL}/api/cron/process-wa-queue"
           echo "Target Endpoint: ${TARGET_ENDPOINT}"
 
-          HTTP_RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST "$TARGET_ENDPOINT" \
+          RESP_FILE=$(mktemp)
+          set +e
+          HTTP_STATUS=$(curl -sS -f -o "$RESP_FILE" -w "%{http_code}" -X POST "$TARGET_ENDPOINT" \
             -H "Authorization: Bearer $CRON_SECRET" \
             -H "Content-Type: application/json" \
-            -L \
             --max-time 30)
+          CURL_EXIT=$?
+          set -e
 
-          HTTP_BODY=$(echo "$HTTP_RESPONSE" | sed -e '$d')
-          HTTP_STATUS=$(echo "$HTTP_RESPONSE" | tail -n1 | sed -e 's/HTTP_STATUS://')
+          HTTP_BODY=$(cat "$RESP_FILE")
+          rm -f "$RESP_FILE"
 
+          echo "curl exit code: $CURL_EXIT"
           echo "Server HTTP Status: $HTTP_STATUS"
           echo "Response Body: $HTTP_BODY"
 
-          if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
-            echo "WA Queue Processing Worker completed successfully."
-          else
-            echo "::error::Cron Worker gagal dengan HTTP Status $HTTP_STATUS: $HTTP_BODY"
+          if [ "$CURL_EXIT" -ne 0 ] || [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
+            echo "::error::Cron Worker gagal (curl=$CURL_EXIT, HTTP=$HTTP_STATUS): $HTTP_BODY"
             exit 1
           fi
+
+          # Validate JSON response contains expected summary fields (prevents silent HTML/redirect false green)
+          if ! echo "$HTTP_BODY" | grep -q '"success":true'; then
+            echo "::error::Respon server tidak memuat JSON sukses yang valid: $HTTP_BODY"
+            exit 1
+          fi
+
+          echo "WA Queue Processing Worker completed successfully."

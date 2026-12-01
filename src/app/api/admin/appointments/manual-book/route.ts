@@ -5,12 +5,14 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { normalizeIndonesianPhone } from '@/lib/utils/phone';
 import { sendWhatsAppViaFonnte } from '@/lib/wa/fonnte';
 import {
-  calculateWAFollowUpTriggers,
   formatWITADateTime,
-  formatWITATime,
   getWITAParts,
   createWITAISOString,
 } from '@/lib/utils/timezone';
+import {
+  buildPreVisitReminderInserts,
+  type WAQueueInsertRow,
+} from '@/lib/wa/reminders';
 
 export const dynamic = 'force-dynamic';
 
@@ -192,21 +194,22 @@ export async function POST(request: Request) {
     const appointmentId = appointment.id;
     const nowMs = Date.now();
     const formattedDateTime = formatWITADateTime(slotStartDate);
-    const formattedTime = formatWITATime(slotStartDate);
 
-    // 5. Send/Queue WhatsApp Notifications if requested
+    // 5. Always auto-enqueue H_MINUS_1 & H_MINUS_2H reminders; optionally enqueue & instant-send BOOKING ticket
     let waQueued = false;
     let waSentInstant = false;
 
-    if (payload.send_wa_notification) {
-      const triggers = calculateWAFollowUpTriggers(payload.slot_start);
-      const intakeUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/intake/${magicToken}`;
-      const gmapsUrl =
-        process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
-        process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
-        'https://maps.google.com/?q=Ruang+Pulih+Makassar';
+    const intakeUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/intake/${magicToken}`;
+    const gmapsUrl =
+      process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
+      process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
+      'https://maps.google.com/?q=Ruang+Pulih+Makassar';
 
-      const bookingMessageBody = `Halo *${payload.full_name}*, jadwal terapi Anda di *Ruang Pulih Makassar* telah terkonfirmasi oleh praktisi:
+    const waQueueInserts: WAQueueInsertRow[] = [];
+    let bookingMessageBody = '';
+
+    if (payload.send_wa_notification) {
+      bookingMessageBody = `Halo *${payload.full_name}*, jadwal terapi Anda di *Ruang Pulih Makassar* telah terkonfirmasi oleh praktisi:
 
 📅 *Jadwal Terapi:* ${formattedDateTime}
 📍 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar
@@ -225,74 +228,29 @@ Agar terapis kami dapat mempelajari perkembangan kondisi Anda sebelum tiba, sila
 
 Sampai jumpa di Ruang Pulih Makassar!`;
 
-      const waQueueInserts: Array<{
-        appointment_id: string;
-        patient_id: string;
-        trigger_type: 'BOOKING' | 'H_MINUS_1' | 'H_MINUS_2H';
-        scheduled_for: string;
-        message_body: string;
-        status: 'PENDING';
-        retry_count: number;
-      }> = [
-        {
-          appointment_id: appointmentId,
-          patient_id: patientId,
-          trigger_type: 'BOOKING',
-          scheduled_for: new Date(nowMs).toISOString(),
-          message_body: bookingMessageBody,
-          status: 'PENDING',
-          retry_count: 0,
-        },
-      ];
+      waQueueInserts.push({
+        appointment_id: appointmentId,
+        patient_id: patientId,
+        trigger_type: 'BOOKING',
+        scheduled_for: new Date(nowMs).toISOString(),
+        message_body: bookingMessageBody,
+        status: 'PENDING',
+        retry_count: 0,
+      });
+    }
 
-      const apptParts = getWITAParts(slotStartDate);
-      const nowParts = getWITAParts(nowMs);
-      const isSameDayWITA =
-        apptParts.year === nowParts.year &&
-        apptParts.month === nowParts.month &&
-        apptParts.day === nowParts.day;
+    const preVisitReminders = buildPreVisitReminderInserts({
+      appointmentId,
+      patientId,
+      fullName: payload.full_name,
+      slotStart: payload.slot_start,
+      nowMs,
+      gmapsUrl,
+      hasBookingTicket: payload.send_wa_notification,
+    });
+    waQueueInserts.push(...preVisitReminders);
 
-      const hMinus1Ms = new Date(triggers.hMinus1).getTime();
-      if (!isSameDayWITA && hMinus1Ms > nowMs) {
-        const hMinus1Body = `Halo *${payload.full_name}*, kami ingin mengingatkan jadwal terapi Anda di Ruang Pulih Makassar besok:
-
-📅 *Waktu:* Besok pukul ${formattedTime}
-📍 *Lokasi:* Jl. Batua Raya 10B No. 9, Makassar
-
-Mohon pastikan kehadiran Anda tepat waktu. Jika berhalangan hadir atau ingin mengubah jam, silakan hubungi kami agar slot dapat kami alihkan untuk pasien lain. Terima kasih!`;
-
-        waQueueInserts.push({
-          appointment_id: appointmentId,
-          patient_id: patientId,
-          trigger_type: 'H_MINUS_1',
-          scheduled_for: triggers.hMinus1,
-          message_body: hMinus1Body,
-          status: 'PENDING',
-          retry_count: 0,
-        });
-      }
-
-      const hMinus2hMs = new Date(triggers.hMinus2h).getTime();
-      const diffMinutesToSlot = (slotStartDate.getTime() - nowMs) / 60000;
-      if (hMinus2hMs > nowMs && diffMinutesToSlot > 30) {
-        const hMinus2hBody = `Halo *${payload.full_name}*, 2 jam lagi sesi terapi Anda di Ruang Pulih Makassar akan dimulai:
-
-⏰ *Waktu:* Hari ini pukul ${formattedTime}
-📍 *Alamat:* Jl. Batua Raya 10B No. 9, Makassar (Maps: ${gmapsUrl})
-
-Petunjuk rute: Masuk melalui Jl. Batua Raya, lokasi klinik berada di sebelah kiri jalan. Terapis kami siap menyambut Anda!`;
-
-        waQueueInserts.push({
-          appointment_id: appointmentId,
-          patient_id: patientId,
-          trigger_type: 'H_MINUS_2H',
-          scheduled_for: triggers.hMinus2h,
-          message_body: hMinus2hBody,
-          status: 'PENDING',
-          retry_count: 0,
-        });
-      }
-
+    if (waQueueInserts.length > 0) {
       const { data: insertedQueue, error: waQueueError } = await admin
         .from('wa_queue')
         .insert(waQueueInserts)
@@ -301,9 +259,9 @@ Petunjuk rute: Masuk melalui Jl. Batua Raya, lokasi klinik berada di sebelah kir
       if (!waQueueError) {
         waQueued = true;
 
-        // Instant send via Fonnte
+        // Instant send via Fonnte only when send_wa_notification is true
         const bookingQueueItem = (insertedQueue || []).find((q) => q.trigger_type === 'BOOKING');
-        if (bookingQueueItem && process.env.FONNTE_TOKEN) {
+        if (payload.send_wa_notification && bookingQueueItem && process.env.FONNTE_TOKEN) {
           try {
             const fonnteRes = await sendWhatsAppViaFonnte({
               target: normalizedPhone,

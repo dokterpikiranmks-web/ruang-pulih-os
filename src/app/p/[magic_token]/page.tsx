@@ -147,7 +147,9 @@ export default function PatientPortalPage({
   const fetchPortalData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await fetch(`/api/patient/portal?token=${magicToken}`);
+      const res = await fetch(`/api/patient/portal?token=${magicToken}`, {
+        cache: 'no-store',
+      });
       if (res.status === 401) {
         setIsLocked(true);
         return;

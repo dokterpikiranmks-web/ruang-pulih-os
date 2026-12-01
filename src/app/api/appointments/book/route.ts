@@ -5,12 +5,14 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { normalizeIndonesianPhone } from '@/lib/utils/phone';
 import { sendWhatsAppViaFonnte } from '@/lib/wa/fonnte';
 import {
-  calculateWAFollowUpTriggers,
   formatWITADateTime,
-  formatWITATime,
   getWITAParts,
   createWITAISOString,
 } from '@/lib/utils/timezone';
+import {
+  buildPreVisitReminderInserts,
+  type WAQueueInsertRow,
+} from '@/lib/wa/reminders';
 
 export const dynamic = 'force-dynamic';
 
@@ -216,10 +218,8 @@ export async function POST(request: Request) {
     const appointmentId = appointment.id;
     const nowMs = Date.now();
     const formattedDateTime = formatWITADateTime(slotStartDate);
-    const formattedTime = formatWITATime(slotStartDate);
 
     // 7. Enqueue initial WhatsApp lifecycle messages (3 pre-visit triggers)
-    const triggers = calculateWAFollowUpTriggers(payload.slot_start);
     const intakeUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/intake/${magicToken}`;
     const gmapsUrl =
       process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
@@ -246,15 +246,7 @@ Agar terapis kami dapat mempelajari kondisi Anda sebelum tiba, silakan isi formu
 
 Sampai jumpa di Ruang Pulih Makassar!`;
 
-    const waQueueInserts: Array<{
-      appointment_id: string;
-      patient_id: string;
-      trigger_type: 'BOOKING' | 'H_MINUS_1' | 'H_MINUS_2H';
-      scheduled_for: string;
-      message_body: string;
-      status: 'PENDING';
-      retry_count: number;
-    }> = [
+    const waQueueInserts: WAQueueInsertRow[] = [
       {
         appointment_id: appointmentId,
         patient_id: patientId,
@@ -264,54 +256,16 @@ Sampai jumpa di Ruang Pulih Makassar!`;
         status: 'PENDING',
         retry_count: 0,
       },
+      ...buildPreVisitReminderInserts({
+        appointmentId,
+        patientId,
+        fullName: payload.full_name,
+        slotStart: payload.slot_start,
+        nowMs,
+        gmapsUrl,
+        hasBookingTicket: true,
+      }),
     ];
-
-    // Queue Message 2: H_MINUS_1 (only if scheduled_for is in the future AND not same-day Hari-H in WITA)
-    const apptParts = getWITAParts(slotStartDate);
-    const nowParts = getWITAParts(nowMs);
-    const isSameDayWITA =
-      apptParts.year === nowParts.year &&
-      apptParts.month === nowParts.month &&
-      apptParts.day === nowParts.day;
-
-    const hMinus1Ms = new Date(triggers.hMinus1).getTime();
-    if (!isSameDayWITA && hMinus1Ms > nowMs) {
-      const hMinus1Body = `Halo *${payload.full_name}*, kami ingin mengingatkan jadwal terapi Anda di Ruang Pulih Makassar besok:
-
-📅 *Waktu:* Besok pukul ${formattedTime}
-📍 *Lokasi:* Jl. Batua Raya 10B No. 9, Makassar
-
-Mohon pastikan kehadiran Anda tepat waktu. Jika berhalangan hadir atau ingin mengubah jam, silakan balas pesan ini agar slot dapat kami alihkan untuk pasien lain yang membutuhkan. Terima kasih!`;
-
-      waQueueInserts.push({
-        appointment_id: appointmentId,
-        patient_id: patientId,
-        trigger_type: 'H_MINUS_1',
-        scheduled_for: triggers.hMinus1,
-        message_body: hMinus1Body,
-        status: 'PENDING',
-        retry_count: 0,
-      });
-    }
-
-    // Queue Message 3: H_MINUS_2H (only if scheduled_for is in future AND at least 30 minutes before slot_start)
-    const hMinus2hMs = new Date(triggers.hMinus2h).getTime();
-    const diffMinutesToSlot = (slotStartDate.getTime() - nowMs) / 60000;
-    if (hMinus2hMs > nowMs && diffMinutesToSlot > 30) {
-      const hMinus2hBody = `Halo *${payload.full_name}*, pengingat keberangkatan: Sesi terapi Anda di Ruang Pulih Makassar akan dimulai dalam 2 jam (pukul ${formattedTime}).
-
-Ruangan dan terapis kami di Jl. Batua Raya 10B No. 9 Makassar telah siap menyambut Anda. Hati-hati di jalan!`;
-
-      waQueueInserts.push({
-        appointment_id: appointmentId,
-        patient_id: patientId,
-        trigger_type: 'H_MINUS_2H',
-        scheduled_for: triggers.hMinus2h,
-        message_body: hMinus2hBody,
-        status: 'PENDING',
-        retry_count: 0,
-      });
-    }
 
     let bookingQueueId: string | null = null;
     try {
