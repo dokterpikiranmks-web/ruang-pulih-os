@@ -190,20 +190,29 @@ assert(oneStar.show_internal_form === true, 'Rating 1 bintang memunculkan form m
 // -----------------------------------------------------------------------------
 console.log('\n\x1b[36m[TEST SUITE 4] Keamanan & Logika Cron Worker WhatsApp Fonnte\x1b[0m');
 
-// 1. Otorisasi Header Bearer CRON_SECRET
-function verifyCronAuth(headerValue, expectedSecret) {
-  if (!headerValue || !expectedSecret) return false;
-  return headerValue === `Bearer ${expectedSecret}`;
-}
+// 1. Otorisasi Header Bearer CRON_SECRET (case-insensitive & trimmed)
+const { isAuthorizedCronRequest } = await import('../src/lib/wa/cron-auth.ts');
 
-const validCronAuth = verifyCronAuth('Bearer my-secure-cron-secret-2026', 'my-secure-cron-secret-2026');
-assert(validCronAuth === true, 'Header Authorization Bearer valid diizinkan');
-
-const invalidCronAuth = verifyCronAuth('Bearer wrong-secret', 'my-secure-cron-secret-2026');
-assert(invalidCronAuth === false, 'Header Authorization Bearer salah ditolak');
-
-const missingCronAuth = verifyCronAuth(null, 'my-secure-cron-secret-2026');
-assert(missingCronAuth === false, 'Request tanpa header Authorization ditolak');
+assert(
+  isAuthorizedCronRequest(new Headers({ Authorization: 'Bearer my-secure-cron-secret-2026' }), 'my-secure-cron-secret-2026') === true,
+  'Header Authorization Bearer valid diizinkan'
+);
+assert(
+  isAuthorizedCronRequest(new Headers({ authorization: '  bearer   my-secure-cron-secret-2026  ' }), '  my-secure-cron-secret-2026\n') === true,
+  'Header Authorization case-insensitive + whitespace/newline di-trim tetap diizinkan'
+);
+assert(
+  isAuthorizedCronRequest(new Headers({ 'X-Cron-Secret': 'my-secure-cron-secret-2026' }), 'my-secure-cron-secret-2026') === true,
+  'Header alternatif x-cron-secret valid diizinkan'
+);
+assert(
+  isAuthorizedCronRequest(new Headers({ Authorization: 'Bearer wrong-secret' }), 'my-secure-cron-secret-2026') === false,
+  'Header Authorization Bearer salah ditolak'
+);
+assert(
+  isAuthorizedCronRequest(new Headers(), 'my-secure-cron-secret-2026') === false,
+  'Request tanpa header Authorization ditolak'
+);
 
 // 2. Simulasi Batch Size Limit (Vercel Anti-Timeout)
 const mockPendingQueue = [

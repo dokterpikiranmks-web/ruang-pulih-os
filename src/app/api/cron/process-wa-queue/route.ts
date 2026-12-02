@@ -1,16 +1,14 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { processWaQueueBatch } from '@/lib/wa/queue-processor';
+import { isAuthorizedCronRequest } from '@/lib/wa/cron-auth';
 
 export const dynamic = 'force-dynamic';
 
 async function handleCronRequest(request: Request) {
   try {
-    // 1. Mandatory Authorization Security Gate
-    const authHeader = request.headers.get('authorization');
-    const expectedSecret = process.env.CRON_SECRET;
-
-    if (!expectedSecret || authHeader !== `Bearer ${expectedSecret}`) {
+    // 1. Mandatory Authorization Security Gate (case-insensitive & trimmed)
+    if (!isAuthorizedCronRequest(request.headers)) {
       return NextResponse.json(
         { error: 'Unauthorized: Invalid or missing CRON_SECRET token.' },
         { status: 401 }
