@@ -24,11 +24,13 @@ import {
   Bot,
   BellRing,
   RefreshCw,
+  Send,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
 import { getTrafficSourceBadge } from '@/lib/utils/utm';
 import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
+import { CLINIC_WA_DISPLAY } from '@/lib/config/clinic';
 import ManualBookingModal from '@/components/admin/ManualBookingModal';
 import EditAppointmentModal from '@/components/admin/EditAppointmentModal';
 import WaBotControlPanel from '@/components/admin/WaBotControlPanel';
@@ -52,7 +54,24 @@ interface AppointmentRecord {
     full_name: string;
     whatsapp: string;
     magic_token: string;
+    pin_last4?: string;
   };
+}
+
+interface BookingTicketStatus {
+  status: 'PENDING' | 'SENT' | 'FAILED' | 'CANCELLED';
+  last_error: string | null;
+  sent_at: string | null;
+}
+
+interface FonnteHealthStatus {
+  ok: boolean;
+  status: 'CONNECTED' | 'DISCONNECTED' | 'TOKEN_ERROR' | 'MOCK' | 'ERROR';
+  device?: string;
+  device_masked?: string;
+  package?: string;
+  quota?: string | number;
+  reason?: string;
 }
 
 interface AdaptationAlertRecord {
@@ -131,6 +150,15 @@ export default function AdminDashboardPage() {
   } | null>(null);
   const [isCheckingWaQueue, setIsCheckingWaQueue] = useState(false);
   const [waCheckResultMsg, setWaCheckResultMsg] = useState<string | null>(null);
+  const [fonnteHealth, setFonnteHealth] = useState<FonnteHealthStatus | null>(null);
+  const [bookingTicketMap, setBookingTicketMap] = useState<Record<string, BookingTicketStatus>>({});
+  const [resendingApptId, setResendingApptId] = useState<string | null>(null);
+  const [resendFeedback, setResendFeedback] = useState<{
+    appointmentId: string;
+    sent: boolean;
+    message: string;
+    manualUrl?: string;
+  } | null>(null);
 
   const fetchDashboardData = useCallback(async () => {
     setIsLoading(true);
@@ -140,7 +168,7 @@ export default function AdminDashboardPage() {
       // 1. Fetch appointments with patient details and UTM attribution
       const { data: apptData, error } = await supabase
         .from('appointments')
-        .select('id, patient_id, slot_start, slot_end, package_type, status, amount_paid_idr, notes, utm_source, utm_medium, utm_campaign, utm_content, fbclid, patients(id, full_name, whatsapp, magic_token)')
+        .select('id, patient_id, slot_start, slot_end, package_type, status, amount_paid_idr, notes, utm_source, utm_medium, utm_campaign, utm_content, fbclid, patients(id, full_name, whatsapp, magic_token, pin_last4)')
         .order('slot_start', { ascending: false });
 
       if (error) throw error;
@@ -211,17 +239,47 @@ export default function AdminDashboardPage() {
         .limit(10);
       setFailedWaQueue((failData || []) as any[]);
 
-      // 6. Fetch live WA reminder queue status summary
+      // 6. Fetch live WA reminder queue status & Fonnte device health & BOOKING ticket statuses
       try {
-        const qRes = await fetch('/api/admin/wa-queue/status', { cache: 'no-store' });
+        const apptIds = list.map((a) => a.id).slice(0, 50);
+        const [qRes, hRes, bookingQRes] = await Promise.all([
+          fetch('/api/admin/wa-queue/status', { cache: 'no-store' }),
+          fetch('/api/admin/wa-bot/health', { cache: 'no-store' }),
+          apptIds.length > 0
+            ? supabase
+                .from('wa_queue')
+                .select('appointment_id, status, last_error, sent_at')
+                .eq('trigger_type', 'BOOKING')
+                .in('appointment_id', apptIds)
+                .order('created_at', { ascending: false })
+            : Promise.resolve({ data: [] }),
+        ]);
+
         if (qRes.ok) {
           const qData = await qRes.json();
           if (qData.success) {
             setWaQueueStatus(qData);
           }
         }
+        if (hRes.ok) {
+          const hData = await hRes.json();
+          setFonnteHealth(hData);
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const ticketRows = (bookingQRes as any)?.data || [];
+        const map: Record<string, BookingTicketStatus> = {};
+        for (const row of ticketRows) {
+          if (row.appointment_id && !map[row.appointment_id]) {
+            map[row.appointment_id] = {
+              status: row.status,
+              last_error: row.last_error,
+              sent_at: row.sent_at,
+            };
+          }
+        }
+        setBookingTicketMap(map);
       } catch (qErr) {
-        console.warn('[Admin] Failed to fetch WA queue status:', qErr);
+        console.warn('[Admin] Failed to fetch WA queue/health status:', qErr);
       }
     } catch (err) {
       console.warn('[Admin] Failed to fetch data:', err);
@@ -259,6 +317,36 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     fetchDashboardData();
   }, [fetchDashboardData]);
+
+  const handleResendTicket = async (appointmentId: string) => {
+    setResendingApptId(appointmentId);
+    setResendFeedback(null);
+    try {
+      const res = await fetch(`/api/admin/appointments/${appointmentId}/resend-ticket`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (data.wa_delivery) {
+        setResendFeedback({
+          appointmentId,
+          sent: Boolean(data.wa_delivery.sent),
+          message: data.wa_delivery.sent
+            ? 'Tiket WA berhasil dikirim ulang ke pasien via Bot Fonnte.'
+            : `Gagal kirim otomatis: ${data.wa_delivery.error_detail || 'Perangkat Fonnte bermasalah'}`,
+          manualUrl: data.wa_delivery.manual_wa_fallback_url,
+        });
+      }
+      await fetchDashboardData();
+    } catch (err) {
+      setResendFeedback({
+        appointmentId,
+        sent: false,
+        message: `Error: ${(err as Error).message}`,
+      });
+    } finally {
+      setResendingApptId(null);
+    }
+  };
 
   const handleLogout = async () => {
     const supabase = createClient();
@@ -419,8 +507,47 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
-        {/* WA Reminder Queue Monitor & 1-Click Check */}
+        {/* WA Reminder Queue Monitor & Live Fonnte Health Banner */}
         <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-xs space-y-3">
+          {fonnteHealth && (
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                fonnteHealth.status === 'CONNECTED'
+                  ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+                  : 'border-red-300 bg-red-50 text-red-950'
+              }`}
+            >
+              <div className="flex items-center gap-2 flex-wrap">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                    fonnteHealth.status === 'CONNECTED'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-red-600 text-white'
+                  }`}
+                >
+                  {fonnteHealth.status === 'CONNECTED'
+                    ? `Fonnte: CONNECTED (${fonnteHealth.device || CLINIC_WA_DISPLAY})`
+                    : `Fonnte: ${fonnteHealth.status}`}
+                </span>
+                {fonnteHealth.package && (
+                  <span className="text-[11px] font-semibold opacity-80">
+                    Paket: {fonnteHealth.package}
+                  </span>
+                )}
+                {fonnteHealth.reason && (
+                  <span className="text-[11px] font-medium text-red-800">
+                    — {fonnteHealth.reason}
+                  </span>
+                )}
+              </div>
+              {fonnteHealth.quota !== undefined && (
+                <span className="text-[11px] font-mono opacity-75">
+                  Kuota: {fonnteHealth.quota}
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -520,6 +647,29 @@ export default function AdminDashboardPage() {
             </div>
           </div>
 
+          {resendFeedback && (
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                resendFeedback.sent
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-red-200 bg-red-50 text-red-900'
+              }`}
+            >
+              <span className="font-semibold">{resendFeedback.message}</span>
+              {resendFeedback.manualUrl && !resendFeedback.sent && (
+                <a
+                  href={resendFeedback.manualUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 shrink-0"
+                >
+                  <span>Kirim Manual via WA</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          )}
+
           {isLoading ? (
             <div className="py-12 text-center text-sm text-gray-400 flex items-center justify-center gap-2">
               <Loader2 className="h-4 w-4 animate-spin text-klinik-primary" />
@@ -598,7 +748,39 @@ export default function AdminDashboardPage() {
                         </td>
 
                         <td className="py-3 px-3 font-mono text-gray-600">
-                          {appt.patients?.whatsapp || '-'}
+                          <div>{appt.patients?.whatsapp || '-'}</div>
+                          {(() => {
+                            const ticketSt = bookingTicketMap[appt.id];
+                            if (!ticketSt) return null;
+                            if (ticketSt.status === 'SENT') {
+                              return (
+                                <span className="inline-flex items-center gap-1 mt-1 rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[9px] font-sans font-bold text-emerald-800">
+                                  ✓ Tiket WA Terkirim
+                                </span>
+                              );
+                            }
+                            if (ticketSt.status === 'FAILED') {
+                              return (
+                                <span
+                                  title={ticketSt.last_error || 'Gagal kirim tiket'}
+                                  className="inline-flex items-center gap-1 mt-1 rounded-md bg-red-50 border border-red-200 px-1.5 py-0.5 text-[9px] font-sans font-bold text-red-800"
+                                >
+                                  ✖ Tiket WA Gagal
+                                </span>
+                              );
+                            }
+                            if (ticketSt.status === 'PENDING') {
+                              return (
+                                <span
+                                  title={ticketSt.last_error || 'Menunggu antrean'}
+                                  className="inline-flex items-center gap-1 mt-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[9px] font-sans font-bold text-amber-800"
+                                >
+                                  ⏳ Tiket Tertunda
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
                         </td>
 
                         <td className="py-3 px-3">
@@ -651,6 +833,24 @@ export default function AdminDashboardPage() {
                         </td>
 
                         <td className="py-3 px-3 text-right whitespace-nowrap space-x-1.5">
+                          {/* Resend Digital Ticket via Bot */}
+                          {appt.status !== 'CANCELLED' && appt.patients?.whatsapp && (
+                            <button
+                              type="button"
+                              disabled={resendingApptId === appt.id}
+                              onClick={() => handleResendTicket(appt.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 transition disabled:opacity-50"
+                              title="Kirim ulang tiket digital ke WA pasien via Bot Fonnte"
+                            >
+                              {resendingApptId === appt.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Send className="h-3 w-3" />
+                              )}
+                              <span>Kirim Tiket</span>
+                            </button>
+                          )}
+
                           {/* Edit / Reschedule Button */}
                           <button
                             type="button"

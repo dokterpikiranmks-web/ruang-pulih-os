@@ -3,7 +3,6 @@ import { z } from 'zod';
 import crypto from 'crypto';
 import { createAdminClient } from '@/lib/supabase/server';
 import { normalizeIndonesianPhone } from '@/lib/utils/phone';
-import { sendWhatsAppViaFonnte } from '@/lib/wa/fonnte';
 import {
   formatWITADateTime,
   getWITAParts,
@@ -11,8 +10,8 @@ import {
 } from '@/lib/utils/timezone';
 import {
   buildPreVisitReminderInserts,
-  type WAQueueInsertRow,
 } from '@/lib/wa/reminders';
+import { deliverBookingTicketWithFallback } from '@/lib/wa/ticket-delivery';
 
 export const dynamic = 'force-dynamic';
 
@@ -219,107 +218,44 @@ export async function POST(request: Request) {
     const nowMs = Date.now();
     const formattedDateTime = formatWITADateTime(slotStartDate);
 
-    // 7. Enqueue initial WhatsApp lifecycle messages (3 pre-visit triggers)
-    const intakeUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/intake/${magicToken}`;
+    // 7. Enqueue H-1 / H-2h reminders and send sync BOOKING ticket via Fonnte Free-safe delivery
     const gmapsUrl =
       process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
       process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
       'https://maps.google.com/?q=Ruang+Pulih+Makassar';
 
-    // Queue Message 1: BOOKING Confirmation (immediate)
-    const bookingMessageBody = `Halo *${payload.full_name}*, terima kasih telah membuat janji di *Ruang Pulih Makassar*.
-
-📅 *Jadwal Terapi:* ${formattedDateTime}
-📍 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar
-🗺️ *Google Maps:* ${gmapsUrl}
-🏷️ *Pilihan Paket:* ${payload.package_type === 'SINGLE_150K' ? 'Sesi Awal 60 Menit (Rp 150.000)' : 'Paket Pemulihan 3 Sesi (Rp 400.000)'}
-
-💡 *Tips Persiapan:*
-- Kenakan pakaian longgar/nyaman (kaos & celana training).
-- Hindari makan berat 1 jam sebelum sesi terapi.
-- Mohon hadir 10 menit lebih awal.
-
-📝 *Pra-Pemeriksaan Awal (Opsional tapi Sangat Dianjurkan):*
-Agar terapis kami dapat mempelajari kondisi Anda sebelum tiba, silakan isi formulir singkat & foto obat/hasil lab Anda di sini:
-🔗 ${intakeUrl}
-*(Gunakan 4 digit terakhir nomor WhatsApp Anda: **${pinLast4}** sebagai PIN masuk)*
-
-Sampai jumpa di Ruang Pulih Makassar!`;
-
-    const waQueueInserts: WAQueueInsertRow[] = [
-      {
-        appointment_id: appointmentId,
-        patient_id: patientId,
-        trigger_type: 'BOOKING',
-        scheduled_for: new Date(nowMs).toISOString(),
-        message_body: bookingMessageBody,
-        status: 'PENDING',
-        retry_count: 0,
-      },
-      ...buildPreVisitReminderInserts({
+    try {
+      const preVisitInserts = buildPreVisitReminderInserts({
         appointmentId,
         patientId,
         fullName: payload.full_name,
         slotStart: payload.slot_start,
+        packageType: payload.package_type,
+        notes: payload.complaint_summary,
         nowMs,
         gmapsUrl,
         hasBookingTicket: true,
-      }),
-    ];
-
-    let bookingQueueId: string | null = null;
-    try {
-      const { data: insertedQueue, error: insertQueueError } = await admin
-        .from('wa_queue')
-        .insert(waQueueInserts)
-        .select('id, trigger_type');
-
-      if (!insertQueueError && insertedQueue) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const bookingRow = (insertedQueue as any[]).find((q) => q.trigger_type === 'BOOKING');
-        if (bookingRow) {
-          bookingQueueId = bookingRow.id;
-        }
+      });
+      if (preVisitInserts.length > 0) {
+        await admin.from('wa_queue').insert(preVisitInserts);
       }
     } catch (waErr) {
-      console.warn('[Booking API] Failed to enqueue WA messages (non-blocking):', waErr);
+      console.warn('[Booking API] Failed to enqueue WA reminders (non-blocking):', waErr);
     }
 
-    // Instant WA Delivery (Non-blocking, max 4s timeout)
-    if (process.env.FONNTE_TOKEN && bookingQueueId) {
-      try {
-        const sendResult = await sendWhatsAppViaFonnte({
-          target: normalizedPhone,
-          message: bookingMessageBody,
-          timeoutMs: 4000,
-        });
-
-        if (sendResult.success) {
-          await admin
-            .from('wa_queue')
-            .update({
-              status: 'SENT',
-              sent_at: new Date().toISOString(),
-            })
-            .eq('id', bookingQueueId);
-        } else {
-          await admin
-            .from('wa_queue')
-            .update({
-              last_error: sendResult.error || 'Instant send failed, scheduled for cron retry',
-            })
-            .eq('id', bookingQueueId);
-        }
-      } catch (instantErr) {
-        console.warn('[Booking API] Instant WA send error (will retry via cron):', instantErr);
-        await admin
-          .from('wa_queue')
-          .update({
-            last_error: (instantErr as Error).message || 'Instant send exception',
-          })
-          .eq('id', bookingQueueId);
-      }
-    }
+    const waDelivery = await deliverBookingTicketWithFallback({
+      admin,
+      appointmentId,
+      patientId,
+      fullName: payload.full_name,
+      whatsapp: normalizedPhone,
+      magicToken,
+      pinLast4,
+      slotStart: payload.slot_start,
+      serviceKey: payload.package_type,
+      notes: payload.complaint_summary,
+      sendWaNotification: true,
+    });
 
     return NextResponse.json(
       {
@@ -337,6 +273,13 @@ Sampai jumpa di Ruang Pulih Makassar!`;
           pin_last4: pinLast4,
           intake_url: `/intake/${magicToken}`,
           location: 'Jl. Batua Raya 10B No. 9, Makassar',
+        },
+        wa_delivery: {
+          sent: waDelivery.sent,
+          status: waDelivery.status,
+          error_detail: waDelivery.error_detail,
+          manual_wa_fallback_url: waDelivery.manual_wa_fallback_url,
+          ticket_url: waDelivery.ticket_url,
         },
       },
       { status: 201 }

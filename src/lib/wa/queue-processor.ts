@@ -144,12 +144,15 @@ export async function processWaQueueBatch(admin: any, options?: { limit?: number
     } else {
       const nextRetry = (item.retry_count || 0) + 1;
       const isFinalFail = nextRetry >= 3;
+      const backoffMinutes = nextRetry === 1 ? 2 : 10;
+      const nextScheduledFor = new Date(nowMs + backoffMinutes * 60 * 1000).toISOString();
 
       await admin
         .from('wa_queue')
         .update({
           retry_count: nextRetry,
           status: isFinalFail ? 'FAILED' : 'PENDING',
+          scheduled_for: isFinalFail ? item.scheduled_for : nextScheduledFor,
           last_error: sendResult.error || 'Fonnte delivery error',
         })
         .eq('id', item.id);

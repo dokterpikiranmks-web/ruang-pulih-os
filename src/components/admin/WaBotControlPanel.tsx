@@ -57,10 +57,22 @@ interface IgnoredNumberItem {
   created_at: string;
 }
 
+interface FonnteHealthState {
+  ok: boolean;
+  status: 'CONNECTED' | 'DISCONNECTED' | 'TOKEN_ERROR' | 'MOCK' | 'ERROR';
+  device?: string;
+  device_masked?: string;
+  name?: string;
+  package?: string;
+  quota?: string | number;
+  reason?: string;
+}
+
 export default function WaBotControlPanel() {
   const [settings, setSettings] = useState<BotSettings | null>(null);
   const [sessions, setSessions] = useState<BotSessionItem[]>([]);
   const [blacklist, setBlacklist] = useState<IgnoredNumberItem[]>([]);
+  const [fonnteHealth, setFonnteHealth] = useState<FonnteHealthState | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -82,10 +94,11 @@ export default function WaBotControlPanel() {
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [resSettings, resSessions, resBlacklist] = await Promise.all([
+      const [resSettings, resSessions, resBlacklist, resHealth] = await Promise.all([
         fetch('/api/admin/wa-bot/settings'),
         fetch('/api/admin/wa-bot/sessions'),
         fetch('/api/admin/wa-bot/blacklist'),
+        fetch('/api/admin/wa-bot/health', { cache: 'no-store' }),
       ]);
 
       if (resSettings.ok) {
@@ -99,6 +112,10 @@ export default function WaBotControlPanel() {
       if (resBlacklist.ok) {
         const data = await resBlacklist.json();
         setBlacklist(data.blacklist || []);
+      }
+      if (resHealth.ok) {
+        const data = await resHealth.json();
+        setFonnteHealth(data);
       }
     } catch (err) {
       console.error('[WaBotPanel] Load error:', err);
@@ -258,6 +275,43 @@ export default function WaBotControlPanel() {
             <span>Segarkan</span>
           </button>
         </div>
+
+        {/* Live Fonnte Device Health Indicator */}
+        {fonnteHealth && (
+          <div
+            className={`mt-4 rounded-xl border p-3.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+              fonnteHealth.status === 'CONNECTED'
+                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+                : 'border-red-300 bg-red-50 text-red-950'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-2">
+              <AlertCircle
+                className={`h-4 w-4 shrink-0 mt-0.5 sm:mt-0 ${
+                  fonnteHealth.status === 'CONNECTED' ? 'text-emerald-600' : 'text-red-600'
+                }`}
+              />
+              <div>
+                <span className="font-bold">
+                  {fonnteHealth.status === 'CONNECTED'
+                    ? `Fonnte: CONNECTED (${fonnteHealth.device || CLINIC_WA_DISPLAY})`
+                    : `Fonnte: ${fonnteHealth.status} — Pengiriman Bot WA Terganggu`}
+                </span>
+                {fonnteHealth.package && (
+                  <span className="ml-2 rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold border border-current/20">
+                    Paket: {fonnteHealth.package}
+                  </span>
+                )}
+                {fonnteHealth.reason && (
+                  <p className="text-[11px] opacity-90 mt-0.5">{fonnteHealth.reason}</p>
+                )}
+              </div>
+            </div>
+            <span className="text-[10px] font-mono opacity-75 shrink-0">
+              {fonnteHealth.quota !== undefined ? `Kuota: ${fonnteHealth.quota}` : ''}
+            </span>
+          </div>
+        )}
 
         {/* Master Switches Grid */}
         <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-gray-100">

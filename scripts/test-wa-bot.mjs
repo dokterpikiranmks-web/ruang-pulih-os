@@ -29,6 +29,7 @@ import {
   buildFonnteFreePayload,
   normalizeFonnteTarget,
   sanitizeFonnteMessage,
+  buildManualWaUrl,
 } from '../src/lib/wa/fonnte.ts';
 import {
   calculateDaySlots,
@@ -36,10 +37,12 @@ import {
   calculateAllDaySlots,
 } from '../src/lib/utils/timezone.ts';
 import {
+  buildBookingTicketMessage,
   buildHMinus1MessageBody,
   buildHMinus2hMessageBody,
   buildPreVisitReminderInserts,
 } from '../src/lib/wa/reminders.ts';
+import { deliverBookingTicketWithFallback } from '../src/lib/wa/ticket-delivery.ts';
 import {
   encodeServiceNotes,
   parseAppointmentServiceMeta,
@@ -573,6 +576,208 @@ assert(
     engineSource.includes('12:30') &&
     engineSource.includes('20:30'),
   'Engine AI Resepsionis memuat edukasi sadar penuh, 3 tarif Hipnoterapi (300rb/600rb/1.5jt), dan slot 12:30/20:30'
+);
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 12: PENGIRIMAN TIKET BOOKING MANUAL, NORMALISASI NOMOR & FALLBACK ERROR
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 12] Tiket Booking Manual Sync, Normalisasi Nomor & Fallback WA\x1b[0m');
+
+// 1. Messy Indonesian phone normalization
+assert(
+  normalizeFonnteTarget('+62 812-3456-7890') === '6281234567890',
+  'Normalisasi nomor +62 812-3456-7890 -> 6281234567890'
+);
+assert(
+  normalizeFonnteTarget('0812 3456 7890') === '6281234567890',
+  'Normalisasi nomor 0812 3456 7890 -> 6281234567890'
+);
+
+// 2. Dual-service booking ticket messages (gatewayMessage bebas https:// vs manualMessage lengkap)
+const totokTicket = buildBookingTicketMessage({
+  fullName: 'Pak Akmaluddin',
+  slotStart: '2026-12-04T16:00:00+08:00',
+  magicToken: 'rp-test123',
+  pinLast4: '9656',
+  serviceKey: 'SINGLE_150K',
+  appUrl: 'https://ruangpulihmakassar.com',
+});
+assert(
+  !totokTicket.gatewayMessage.includes('https://') &&
+    totokTicket.gatewayMessage.includes('Totok Saraf') &&
+    totokTicket.gatewayMessage.includes('9656'),
+  'Tiket gateway Totok Saraf bebas tautan https:// agar aman di Fonnte Free package'
+);
+assert(
+  totokTicket.manualMessage.includes('https://ruangpulihmakassar.com/intake/rp-test123') &&
+    totokTicket.ticketUrl === 'https://ruangpulihmakassar.com/intake/rp-test123',
+  'Tiket manual & ticketUrl memuat link kuesioner lengkap'
+);
+
+const hipnoTicket = buildBookingTicketMessage({
+  fullName: 'Ibu Rina',
+  slotStart: '2026-12-04T20:30:00+08:00',
+  magicToken: 'rp-hipno99',
+  pinLast4: '7890',
+  serviceKey: 'HIPNOTERAPI_LENGKAP',
+  sessionFormat: 'ONLINE',
+  appUrl: 'https://ruangpulihmakassar.com',
+});
+assert(
+  !hipnoTicket.gatewayMessage.includes('https://') &&
+    hipnoTicket.gatewayMessage.includes('Hipnoterapi') &&
+    hipnoTicket.gatewayMessage.includes('Online via Video Call') &&
+    hipnoTicket.gatewayMessage.includes('100% sadar penuh'),
+  'Tiket gateway Hipnoterapi Online memuat edukasi sadar penuh, format Online, dan bebas https://'
+);
+
+// 3. Mock Supabase queue DB to test deliverBookingTicketWithFallback (SENT, FAILED, DISCONNECTED)
+function createMockAdminDb() {
+  const rows = [];
+  const createChain = (table) => {
+    const state = { action: null, payload: null, eqId: null };
+    const chain = {
+      insert(obj) {
+        state.action = 'insert';
+        state.payload = Array.isArray(obj) ? obj : [obj];
+        return chain;
+      },
+      update(obj) {
+        state.action = 'update';
+        state.payload = obj;
+        return chain;
+      },
+      select() {
+        return chain;
+      },
+      eq(col, val) {
+        if (col === 'id') state.eqId = val;
+        return chain;
+      },
+      single() {
+        if (table === 'wa_queue' && state.action === 'insert') {
+          const inserted = { id: `q-${rows.length + 1}`, ...state.payload[0] };
+          rows.push(inserted);
+          return Promise.resolve({ data: inserted, error: null });
+        }
+        return Promise.resolve({ data: null, error: null });
+      },
+      then(resolve) {
+        if (table === 'wa_queue' && state.action === 'update' && state.eqId) {
+          const idx = rows.findIndex((r) => r.id === state.eqId);
+          if (idx >= 0) Object.assign(rows[idx], state.payload);
+        }
+        return Promise.resolve({ data: null, error: null }).then(resolve);
+      },
+    };
+    return chain;
+  };
+  return {
+    rows,
+    from: (table) => createChain(table),
+  };
+}
+
+// 3a. Success delivery -> SENT
+const dbSuccess = createMockAdminDb();
+const prevToken = process.env.FONNTE_TOKEN;
+process.env.FONNTE_TOKEN = 'test-valid-token-for-unit-gate';
+const okDelivery = await deliverBookingTicketWithFallback({
+  admin: dbSuccess,
+  appointmentId: 'appt-1',
+  patientId: 'pat-1',
+  fullName: 'Pak Akmal',
+  whatsapp: '+62 812-3456-7890',
+  magicToken: 'rp-ok1',
+  pinLast4: '7890',
+  slotStart: '2026-12-05T16:00:00+08:00',
+  serviceKey: 'SINGLE_150K',
+  deviceCheckFn: async () => ({
+    ok: true,
+    status: 'CONNECTED',
+    device: '6281929775939',
+    checked_at: new Date().toISOString(),
+  }),
+  sendFn: async () => ({ success: true, messageId: 'msg-123' }),
+});
+assert(
+  okDelivery.sent === true &&
+    okDelivery.status === 'SENT' &&
+    okDelivery.error_detail === null &&
+    okDelivery.manual_wa_fallback_url.startsWith('https://wa.me/6281234567890?text=') &&
+    dbSuccess.rows[0]?.status === 'SENT',
+  'Pengiriman sukses mencatat status SENT di wa_queue & menyertakan manual_wa_fallback_url 6281234567890'
+);
+
+// 3b. Fonnte API permanent failure -> FAILED + exact last_error + fallback URL
+const dbFail = createMockAdminDb();
+const failDelivery = await deliverBookingTicketWithFallback({
+  admin: dbFail,
+  appointmentId: 'appt-2',
+  patientId: 'pat-2',
+  fullName: 'Ibu Sari',
+  whatsapp: '0812 3456 7890',
+  magicToken: 'rp-fail1',
+  pinLast4: '7890',
+  slotStart: '2026-12-05T20:30:00+08:00',
+  serviceKey: 'HIPNOTERAPI_LENGKAP',
+  deviceCheckFn: async () => ({
+    ok: true,
+    status: 'CONNECTED',
+    device: '6281929775939',
+    checked_at: new Date().toISOString(),
+  }),
+  sendFn: async () => ({
+    success: false,
+    error: 'invalid message request on free package',
+  }),
+});
+assert(
+  failDelivery.sent === false &&
+    failDelivery.status === 'FAILED' &&
+    failDelivery.error_detail === 'invalid message request on free package' &&
+    failDelivery.manual_wa_fallback_url.startsWith('https://wa.me/6281234567890?text=') &&
+    dbFail.rows[0]?.status === 'FAILED' &&
+    dbFail.rows[0]?.last_error === 'invalid message request on free package',
+  'Kegagalan Fonnte mencatat error_message persis di wa_queue & mengembalikan manual_wa_fallback_url'
+);
+
+// 3c. Disconnected Fonnte device -> QUEUED_RETRY (never falsely marks SENT!)
+const dbDisc = createMockAdminDb();
+const discDelivery = await deliverBookingTicketWithFallback({
+  admin: dbDisc,
+  appointmentId: 'appt-3',
+  patientId: 'pat-3',
+  fullName: 'Pak Budi',
+  whatsapp: '081234567890',
+  magicToken: 'rp-disc1',
+  pinLast4: '7890',
+  slotStart: '2026-12-05T10:00:00+08:00',
+  serviceKey: 'SINGLE_150K',
+  deviceCheckFn: async () => ({
+    ok: false,
+    status: 'DISCONNECTED',
+    reason: 'Perangkat Fonnte terputus (disconnect)',
+    checked_at: new Date().toISOString(),
+  }),
+});
+assert(
+  discDelivery.sent === false &&
+    discDelivery.status === 'QUEUED_RETRY' &&
+    dbDisc.rows[0]?.status === 'PENDING' &&
+    Boolean(dbDisc.rows[0]?.last_error?.includes('terputus')),
+  'Perangkat Fonnte DISCONNECTED tidak pernah menandai SENT palsu (masuk QUEUED_RETRY + last_error)'
+);
+
+if (prevToken !== undefined) {
+  process.env.FONNTE_TOKEN = prevToken;
+} else {
+  delete process.env.FONNTE_TOKEN;
+}
+
+assert(
+  buildManualWaUrl('0852-9988-7766', 'Halo Tiket') === 'https://wa.me/6285299887766?text=Halo%20Tiket',
+  'buildManualWaUrl memformat nomor 628... dan URL encoding pesan dengan benar'
 );
 
 // -----------------------------------------------------------------------------

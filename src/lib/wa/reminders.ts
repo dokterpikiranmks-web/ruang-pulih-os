@@ -13,12 +13,15 @@
 
 import {
   calculateWAFollowUpTriggers,
+  formatWITADateTime,
   formatWITATime,
   getWITAParts,
 } from '@/lib/utils/timezone';
 import {
   parseAppointmentServiceMeta,
+  SERVICE_PACKAGE_CATALOG,
   type ServiceCategory,
+  type ServicePackageKey,
   type SessionFormat,
 } from '@/lib/utils/service-meta';
 import type { WATriggerType } from '@/types/database';
@@ -73,6 +76,134 @@ function resolveServiceContext(input: {
     category: meta.category,
     format: input.sessionFormat || meta.format,
   };
+}
+
+export interface BookingTicketMessages {
+  gatewayMessage: string; // 100% Fonnte Free-package safe (no https:// URLs)
+  manualMessage: string;  // Full ticket ready for 1-click wa.me fallback / copy
+  ticketUrl: string;
+}
+
+/**
+ * Builds digital booking confirmation ticket messages for both Totok Saraf & Hipnoterapi.
+ * - `gatewayMessage` strips raw `https://` hyperlinks so Fonnte Free package never drops or
+ *   rejects the booking confirmation as URL spam.
+ * - `manualMessage` includes full clickable links for 1-click practitioner WhatsApp fallback.
+ */
+export function buildBookingTicketMessage(params: {
+  fullName: string;
+  slotStart: string;
+  magicToken: string;
+  pinLast4: string;
+  serviceKey?: ServicePackageKey;
+  packageType?: string | null;
+  notes?: string | null;
+  sessionFormat?: SessionFormat;
+  appUrl?: string;
+  gmapsUrl?: string;
+}): BookingTicketMessages {
+  const meta = params.serviceKey
+    ? {
+        ...SERVICE_PACKAGE_CATALOG[params.serviceKey],
+        format: params.sessionFormat || 'OFFLINE',
+      }
+    : parseAppointmentServiceMeta({
+        package_type: params.packageType,
+        notes: params.notes,
+        slot_start: params.slotStart,
+      });
+
+  const baseUrl = (params.appUrl || process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com').replace(
+    /\/+$/,
+    ''
+  );
+  const ticketUrl = `${baseUrl}/intake/${params.magicToken}`;
+  const cleanHost = baseUrl.replace(/^https?:\/\//i, '');
+  const gmapsUrl =
+    params.gmapsUrl ||
+    process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
+    process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
+    'https://maps.google.com/?q=Ruang+Pulih+Makassar';
+
+  const formattedDateTime = formatWITADateTime(new Date(params.slotStart));
+  const priceText = `Rp ${meta.priceIdr.toLocaleString('id-ID')}`;
+  const format = params.sessionFormat || meta.format;
+
+  if (meta.category === 'HIPNOTERAPI') {
+    const gatewayMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
+
+*Jadwal Sesi:* ${formattedDateTime}
+*Format:* ${format === 'ONLINE' ? 'Online via Video Call' : 'Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)'}
+*Pilihan Layanan:* ${meta.label} (${priceText})
+
+*Catatan Sebelum Sesi:*
+- Hipnoterapi Klinis dilakukan dalam kondisi *100% sadar penuh, nyaman, dan terkendali*.
+- Hindari konsumsi kafein berlebih 2 jam sebelum sesi.
+${format === 'ONLINE' ? '- Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : '- Mohon hadir 10 menit lebih awal.'}
+
+*Kuesioner Awal (Opsional):*
+Buka ${cleanHost}/intake/${params.magicToken}
+(Gunakan PIN: *${params.pinLast4}*)
+
+Sampai jumpa di sesi Anda!`;
+
+    const manualMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi oleh praktisi:
+
+📅 *Jadwal Sesi:* ${formattedDateTime}
+📍 *Format:* ${format === 'ONLINE' ? 'Online via Video Call' : `Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (${gmapsUrl})`}
+🏷️ *Pilihan Layanan:* ${meta.label} (${priceText})
+
+💡 *Catatan Sebelum Sesi:*
+- Hipnoterapi Klinis dilakukan dalam kondisi *100% sadar penuh, nyaman, dan terkendali*.
+- Hindari konsumsi kafein berlebih 2 jam sebelum sesi.
+${format === 'ONLINE' ? '- Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : '- Mohon hadir 10 menit lebih awal.'}
+
+📝 *Kuesioner Awal (Opsional tapi Dianjurkan):*
+🔗 ${ticketUrl}
+*(Gunakan 4 digit terakhir nomor WhatsApp Anda: **${params.pinLast4}** sebagai PIN masuk)*
+
+Sampai jumpa di sesi Anda!`;
+
+    return { gatewayMessage, manualMessage, ticketUrl };
+  }
+
+  const gatewayMessage = `Halo *${params.fullName}*, jadwal *Totok Saraf* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
+
+*Jadwal Terapi:* ${formattedDateTime}
+*Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)
+*Pilihan Paket:* ${meta.label} (${priceText})
+
+*Tips Persiapan:*
+- Kenakan pakaian longgar dan nyaman (kaos & celana training).
+- Hindari makan berat 1 jam sebelum sesi terapi.
+- Mohon hadir 10 menit lebih awal.
+
+*Pra-Pemeriksaan Awal (Opsional):*
+Buka ${cleanHost}/intake/${params.magicToken}
+(Gunakan 4 digit terakhir nomor WA Anda: *${params.pinLast4}* sebagai PIN)
+
+Sampai jumpa di Ruang Pulih Makassar!`;
+
+  const manualMessage = `Halo *${params.fullName}*, jadwal terapi Anda di *Ruang Pulih Makassar* telah terkonfirmasi oleh praktisi:
+
+📅 *Jadwal Terapi:* ${formattedDateTime}
+📍 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar
+🗺️ *Google Maps:* ${gmapsUrl}
+🏷️ *Pilihan Paket:* ${meta.label} (${priceText})
+
+💡 *Tips Persiapan:*
+- Kenakan pakaian longgar/nyaman (kaos & celana training).
+- Hindari makan berat 1 jam sebelum sesi terapi.
+- Mohon hadir 10 menit lebih awal.
+
+📝 *Pra-Pemeriksaan Awal (Opsional tapi Sangat Dianjurkan):*
+Agar terapis kami dapat mempelajari perkembangan kondisi Anda sebelum tiba, silakan isi formulir singkat & foto obat/hasil lab Anda di sini:
+🔗 ${ticketUrl}
+*(Gunakan 4 digit terakhir nomor WhatsApp Anda: **${params.pinLast4}** sebagai PIN masuk)*
+
+Sampai jumpa di Ruang Pulih Makassar!`;
+
+  return { gatewayMessage, manualMessage, ticketUrl };
 }
 
 export function buildHMinus1MessageBody(params: {

@@ -8,7 +8,7 @@ export interface SendWhatsAppParams {
    * to prevent "invalid message request on free package" errors.
    */
   delay?: string;
-  timeoutMs?: number; // default 5000ms
+  timeoutMs?: number; // default 8000ms
 }
 
 export interface FonnteSendResult {
@@ -21,6 +21,18 @@ export interface FonnteSendResult {
 export interface FonnteFreePayload {
   target: string;
   message: string;
+}
+
+export interface FonnteDeviceHealth {
+  ok: boolean;
+  status: 'CONNECTED' | 'DISCONNECTED' | 'TOKEN_ERROR' | 'MOCK' | 'ERROR';
+  device?: string;
+  device_masked?: string;
+  name?: string;
+  package?: string;
+  quota?: string | number;
+  reason?: string;
+  checked_at: string;
 }
 
 /**
@@ -68,6 +80,124 @@ export function buildFonnteFreePayload(params: SendWhatsAppParams): FonnteFreePa
 }
 
 /**
+ * Builds a 1-click wa.me fallback URL with full pre-filled message text.
+ */
+export function buildManualWaUrl(targetPhone: string, message: string): string {
+  const normalized = normalizeFonnteTarget(targetPhone);
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(message)}`;
+}
+
+/**
+ * Identifies permanent Fonnte API errors that should immediately surface as FAILED
+ * rather than waiting for 3 cron retries.
+ */
+export function isPermanentFonnteError(errorMessage?: string | null): boolean {
+  if (!errorMessage) return false;
+  const lower = errorMessage.toLowerCase();
+  return (
+    lower.includes('token invalid') ||
+    lower.includes('invalid token') ||
+    lower.includes('invalid message request') ||
+    lower.includes('free package') ||
+    lower.includes('target invalid') ||
+    lower.includes('belum dikonfigurasi') ||
+    lower.includes('tidak valid')
+  );
+}
+
+function maskPhoneNumber(phone?: string): string | undefined {
+  if (!phone) return undefined;
+  const s = String(phone).trim();
+  if (s.length <= 6) return s;
+  return `${s.slice(0, 5)}****${s.slice(-3)}`;
+}
+
+/**
+ * Checks live Fonnte device connection status via POST https://api.fonnte.com/device.
+ * Never logs or returns FONNTE_TOKEN.
+ */
+export async function checkFonnteDeviceStatus(
+  timeoutMs: number = 4000
+): Promise<FonnteDeviceHealth> {
+  const token = process.env.FONNTE_TOKEN;
+  const checked_at = new Date().toISOString();
+
+  if (!token || token.trim() === '' || token.includes('placeholder')) {
+    return {
+      ok: false,
+      status: 'MOCK',
+      reason: 'FONNTE_TOKEN belum dikonfigurasi pada environment.',
+      checked_at,
+    };
+  }
+
+  try {
+    const signal =
+      typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+        ? AbortSignal.timeout(timeoutMs)
+        : undefined;
+
+    const res = await fetch('https://api.fonnte.com/device', {
+      method: 'POST',
+      headers: {
+        Authorization: token,
+      },
+      signal,
+    });
+
+    const data = await res.json().catch(() => ({}));
+    const rawReason = String(data.reason || data.message || '').trim();
+    const deviceStatus = String(data.device_status || '').toLowerCase();
+
+    if (data.status === false || rawReason.toLowerCase().includes('token invalid')) {
+      return {
+        ok: false,
+        status: 'TOKEN_ERROR',
+        reason: rawReason || 'Token Fonnte tidak valid atau sudah diganti.',
+        checked_at,
+      };
+    }
+
+    if (deviceStatus === 'connect' || deviceStatus === 'connected') {
+      const normalizedDevice = data.device ? normalizeFonnteTarget(String(data.device)) : undefined;
+      return {
+        ok: true,
+        status: 'CONNECTED',
+        device: normalizedDevice,
+        device_masked: maskPhoneNumber(normalizedDevice),
+        name: data.name ? String(data.name) : undefined,
+        package: data.package ? String(data.package) : undefined,
+        quota: data.quota,
+        checked_at,
+      };
+    }
+
+    const normalizedDevice = data.device ? normalizeFonnteTarget(String(data.device)) : undefined;
+    return {
+      ok: false,
+      status: 'DISCONNECTED',
+      device: normalizedDevice,
+      device_masked: maskPhoneNumber(normalizedDevice),
+      name: data.name ? String(data.name) : undefined,
+      package: data.package ? String(data.package) : undefined,
+      quota: data.quota,
+      reason:
+        rawReason ||
+        `Perangkat Fonnte berstatus "${data.device_status || 'disconnect'}". Scan ulang QR WhatsApp di dashboard Fonnte.`,
+      checked_at,
+    };
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      status: 'ERROR',
+      reason: errMsg.includes('aborted') ? 'Cek status Fonnte timeout (>4s)' : errMsg,
+      checked_at,
+    };
+  }
+}
+
+/**
  * Sends a WhatsApp message via official Fonnte REST API using a Free-package-safe payload.
  */
 export async function sendWhatsAppMessage(
@@ -97,13 +227,11 @@ export async function sendWhatsAppMessage(
     formData.append('target', payload.target);
     formData.append('message', payload.message);
 
-    // Paid-tier options are disabled by default so Free package devices never fail with
-    // "invalid message request on free package".
     if (process.env.FONNTE_ALLOW_PAID_PARAMS === 'true' && params.delay) {
       formData.append('delay', params.delay);
     }
 
-    const timeoutMs = params.timeoutMs || 5000;
+    const timeoutMs = params.timeoutMs || 8000;
     const signal =
       typeof AbortSignal !== 'undefined' && AbortSignal.timeout
         ? AbortSignal.timeout(timeoutMs)
@@ -118,9 +246,10 @@ export async function sendWhatsAppMessage(
       signal,
     });
 
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
 
-    if (res.ok && (data.status === true || data.status === 'true' || data.id)) {
+    const isExplicitFalse = data.status === false || data.status === 'false';
+    if (!isExplicitFalse && res.ok && (data.status === true || data.status === 'true' || data.id)) {
       return {
         success: true,
         messageId: data.id || (Array.isArray(data.id) ? data.id[0] : `fonnte-${Date.now()}`),
@@ -144,7 +273,7 @@ export async function sendWhatsAppMessage(
     console.error('[Fonnte] Network / Fetch error:', errMsg);
     return {
       success: false,
-      error: errMsg.includes('aborted') ? 'Pengiriman timeout (>5s)' : errMsg,
+      error: errMsg.includes('aborted') ? `Pengiriman timeout (>${Math.round((params.timeoutMs || 8000) / 1000)}s)` : errMsg,
     };
   }
 }
