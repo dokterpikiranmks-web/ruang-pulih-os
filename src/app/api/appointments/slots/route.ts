@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server';
 import {
   calculateDaySlots,
+  calculateHipnoterapiDaySlots,
+  calculateAllDaySlots,
   getWITAParts,
   createWITAISOString,
   formatWITADate,
 } from '@/lib/utils/timezone';
+import { inferSlotDurationMinutes } from '@/lib/utils/service-meta';
 import { createAdminClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -13,19 +16,22 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const dateParam = searchParams.get('date');
+    const serviceParam = (searchParams.get('service') || 'TOTOK_SARAF').toUpperCase();
 
     const now = new Date();
     const nowWita = getWITAParts(now);
     const todayStr = `${nowWita.year}-${String(nowWita.month).padStart(2, '0')}-${String(nowWita.day).padStart(2, '0')}`;
 
-    const targetDateStr = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)
-      ? dateParam
-      : todayStr;
+    const targetDateStr =
+      dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : todayStr;
 
-    // Generate standard 8 slots for the target date
-    const baseSlots = calculateDaySlots(targetDateStr);
+    const baseSlots =
+      serviceParam === 'ALL'
+        ? calculateAllDaySlots(targetDateStr)
+        : serviceParam === 'HIPNOTERAPI'
+        ? calculateHipnoterapiDaySlots(targetDateStr)
+        : calculateDaySlots(targetDateStr);
 
-    // Query booked/confirmed appointments for the target date
     const dayStartIso = createWITAISOString(
       parseInt(targetDateStr.split('-')[0], 10),
       parseInt(targetDateStr.split('-')[1], 10),
@@ -43,13 +49,13 @@ export async function GET(request: Request) {
       59
     );
 
-    const bookedStarts = new Set<string>();
+    const bookedIntervals: Array<{ startMs: number; endMs: number; startIso: string }> = [];
 
     try {
       const admin = createAdminClient();
       const { data: appointments, error: queryError } = await admin
         .from('appointments')
-        .select('slot_start, status')
+        .select('slot_start, slot_end, status')
         .gte('slot_start', dayStartIso)
         .lte('slot_start', dayEndIso)
         .in('status', ['BOOKED', 'CONFIRMED']);
@@ -58,7 +64,15 @@ export async function GET(request: Request) {
         console.warn('[Slots API] DB query warning:', queryError);
       } else if (appointments) {
         for (const appt of appointments) {
-          bookedStarts.add(new Date(appt.slot_start).toISOString());
+          const startMs = new Date(appt.slot_start).getTime();
+          const endMs = appt.slot_end
+            ? new Date(appt.slot_end).getTime()
+            : startMs + inferSlotDurationMinutes(appt.slot_start) * 60 * 1000;
+          bookedIntervals.push({
+            startMs,
+            endMs,
+            startIso: new Date(appt.slot_start).toISOString(),
+          });
         }
       }
     } catch (dbErr) {
@@ -67,13 +81,15 @@ export async function GET(request: Request) {
 
     const nowMs = now.getTime();
 
-    // Map availability
     const slots = baseSlots.map((slot) => {
       const slotStartDate = new Date(slot.slot_start);
       const slotStartMs = slotStartDate.getTime();
+      const slotEndMs = new Date(slot.slot_end).getTime();
       const slotStartIso = slotStartDate.toISOString();
 
-      const isBooked = bookedStarts.has(slotStartIso);
+      const isBooked = bookedIntervals.some(
+        (b) => b.startIso === slotStartIso || (b.startMs < slotEndMs && b.endMs > slotStartMs)
+      );
       const isPast = slotStartMs <= nowMs;
 
       let available = true;
@@ -99,6 +115,7 @@ export async function GET(request: Request) {
       date: targetDateStr,
       date_formatted: formatWITADate(new Date(dayStartIso)),
       timezone: 'Asia/Makassar',
+      service: serviceParam,
       slots,
     });
   } catch (err) {

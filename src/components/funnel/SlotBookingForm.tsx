@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Calendar, Clock, User, Phone, MapPin, FileText, AlertCircle, Loader2, Sparkles, MessageCircle, CheckCircle2 } from 'lucide-react';
 import { trackPixelEvent } from '@/lib/utils/meta-pixel';
 import { getStoredUTM } from '@/lib/utils/utm';
+import { buildClinicWaUrl } from '@/lib/config/clinic';
 
 export interface BookingSuccessData {
   appointment_id: string;
@@ -124,7 +125,7 @@ export default function SlotBookingForm({
       status: 'booking_help',
     });
     const text = `Halo Admin Ruang Pulih, saya melihat info dari Website Ruang Pulih Makassar dan ingin dibantu memilih jadwal sesi Totok Saraf.\n\n[Sumber: Website | Ref: ${refCode}]`;
-    window.open(`https://wa.me/62811443327?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    window.open(buildClinicWaUrl(text), '_blank', 'noopener,noreferrer');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -429,7 +430,7 @@ export default function SlotBookingForm({
                   required
                   value={whatsapp}
                   onChange={(e) => setWhatsapp(e.target.value)}
-                  placeholder="0811xxxxxxx"
+                  placeholder="081xxxxxxxx"
                   className="w-full rounded-xl border border-klinik-border bg-white py-3 pl-10 pr-4 text-base sm:text-sm text-klinik-text placeholder-gray-400 focus:border-klinik-primary focus:outline-none focus:ring-1 focus:ring-klinik-primary"
                 />
               </div>

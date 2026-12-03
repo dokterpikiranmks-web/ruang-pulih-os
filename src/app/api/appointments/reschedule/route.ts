@@ -11,6 +11,10 @@ import {
   buildPreVisitReminderInserts,
   type WAQueueInsertRow,
 } from '@/lib/wa/reminders';
+import {
+  inferSlotDurationMinutes,
+  parseAppointmentServiceMeta,
+} from '@/lib/utils/service-meta';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,7 +34,7 @@ export async function POST(request: Request) {
     // 1. Verify appointment and ownership via magic_token
     const { data: appointment, error: fetchError } = await admin
       .from('appointments')
-      .select('id, patient_id, package_type, status, slot_start, patients(id, full_name, whatsapp, magic_token, pin_last4)')
+      .select('id, patient_id, package_type, notes, status, slot_start, patients(id, full_name, whatsapp, magic_token, pin_last4)')
       .eq('id', payload.appointment_id)
       .single();
 
@@ -65,7 +69,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const newEndDate = new Date(newStartDate.getTime() + 60 * 60 * 1000);
+    const serviceMeta = parseAppointmentServiceMeta({
+      package_type: appointment.package_type,
+      notes: appointment.notes,
+      slot_start: payload.new_slot_start,
+    });
+    const durationMinutes = inferSlotDurationMinutes(newStartDate, serviceMeta.serviceKey);
+    const newEndDate = new Date(newStartDate.getTime() + durationMinutes * 60 * 1000);
     const endParts = getWITAParts(newEndDate);
     const newSlotEndIso = createWITAISOString(
       endParts.year,
@@ -127,11 +137,11 @@ export async function POST(request: Request) {
       'https://maps.google.com/?q=Ruang+Pulih+Makassar';
     const intakeUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/intake/${patient.magic_token}`;
 
-    const rescheduleMsg = `Halo *${patient.full_name}*, jadwal terapi Anda di *Ruang Pulih Makassar* telah berhasil DIUBAH (Reschedule):
+    const rescheduleMsg = `Halo *${patient.full_name}*, jadwal ${serviceMeta.category === 'HIPNOTERAPI' ? 'Konseling & Hipnoterapi Klinis' : 'terapi'} Anda di *Ruang Pulih Makassar* telah berhasil DIUBAH (Reschedule):
 
 📅 *Jadwal Baru:* ${formattedDateTime}
-📍 *Alamat:* Jl. Batua Raya 10B No. 9, Makassar (Maps: ${gmapsUrl})
-🏷️ *Paket:* ${appointment.package_type === 'SINGLE_150K' ? 'Sesi Awal (Rp 150.000)' : 'Paket Pemulihan 3 Sesi (Rp 400.000)'}
+📍 *${serviceMeta.format === 'ONLINE' ? 'Format:* Online Video Call' : `Alamat:* Jl. Batua Raya 10B No. 9, Makassar (Maps: ${gmapsUrl})`}
+🏷️ *Paket:* ${serviceMeta.label}
 
 Silakan lengkapi pra-pemeriksaan mandiri Anda sebelum hadir:
 🔗 ${intakeUrl} (PIN: ${patient.pin_last4})
@@ -153,6 +163,10 @@ Sampai jumpa di Ruang Pulih Makassar!`;
         patientId: patient.id,
         fullName: patient.full_name,
         slotStart: payload.new_slot_start,
+        serviceCategory: serviceMeta.category,
+        sessionFormat: serviceMeta.format,
+        packageType: appointment.package_type,
+        notes: appointment.notes,
         nowMs,
         gmapsUrl,
         hasBookingTicket: true,
@@ -183,7 +197,6 @@ Sampai jumpa di Ruang Pulih Makassar!`;
         const sendResult = await sendWhatsAppViaFonnte({
           target: patient.whatsapp,
           message: rescheduleMsg,
-          delay: '2-5',
           timeoutMs: 4000,
         });
 

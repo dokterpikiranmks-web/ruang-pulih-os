@@ -25,6 +25,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
+import { buildClinicWaUrl, CLINIC_WA_DISPLAY_COMPACT } from '@/lib/config/clinic';
 
 interface DomainScores {
   nervous_autonomic?: number;
@@ -458,7 +459,7 @@ export default function PatientPortalPage({
                   {protocol.message}
                 </p>
                 <div className="mt-4 pt-4 border-t border-amber-200/60 text-xs text-amber-700">
-                  Konsultasi langsung praktisi: <strong>0811443327</strong>
+                  Admin WhatsApp Klinik: <strong>{CLINIC_WA_DISPLAY_COMPACT}</strong>
                 </div>
               </div>
             ) : (
@@ -1305,13 +1306,13 @@ export default function PatientPortalPage({
                 <p className="text-[11px] text-gray-500">Admin WhatsApp Klinik Ruang Pulih</p>
               </div>
               <a
-                href="https://wa.me/62811443327?text=Halo%20Admin%20Ruang%20Pulih%2C%20saya%20ingin%20bertanya%20seputar%20sesi%20terapi"
+                href={buildClinicWaUrl('Halo Admin Ruang Pulih, saya ingin bertanya seputar sesi terapi')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="py-2 px-3 bg-emerald-600 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-sm"
               >
                 <PhoneCall className="w-3.5 h-3.5" />
-                <span>0811443327</span>
+                <span>{CLINIC_WA_DISPLAY_COMPACT}</span>
               </a>
             </div>
           </div>

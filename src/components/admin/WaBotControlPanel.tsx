@@ -21,6 +21,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { formatWITADateTime } from '@/lib/utils/timezone';
+import { CLINIC_WA_DISPLAY } from '@/lib/config/clinic';
 
 interface BotSettings {
   id: number;
@@ -36,6 +37,11 @@ interface BotSessionItem {
   status: 'BOT_ACTIVE' | 'HUMAN_HANDOVER' | 'PAUSED';
   paused_until: string | null;
   source_attribution: string | null;
+  draft_data?: {
+    service_route?: string;
+    handover_reason?: string;
+    lead_summary?: string;
+  } | null;
   last_interaction_at: string;
   last_message?: {
     role: string;
@@ -237,7 +243,7 @@ export default function WaBotControlPanel() {
                 </span>
               </div>
               <p className="text-xs text-klinik-muted mt-0.5">
-                Integrasi Fonnte Webhook + Gemini AI & Cek Slot Otomatis WITA Ruang Pulih Makassar.
+                Dual-Layanan (Totok Saraf + Hipnoterapi Klinis) • Nomor Bot Klinik: <strong className="font-mono text-emerald-700">{CLINIC_WA_DISPLAY}</strong>
               </p>
             </div>
           </div>
@@ -460,6 +466,28 @@ export default function WaBotControlPanel() {
                           ? `🌐 Iklan / Website (${sess.source_attribution})`
                           : '💬 WA Langsung'}
                       </span>
+
+                      {/* Service Route / Handover Reason Badge */}
+                      {sess.draft_data?.service_route && (
+                        <span className="rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-bold">
+                          {sess.draft_data.service_route === 'HIPNOTERAPI'
+                            ? '🧠 Hipnoterapi'
+                            : sess.draft_data.service_route === 'TOTOK_SARAF'
+                            ? '🌿 Totok Saraf'
+                            : '❓ Ambigu'}
+                        </span>
+                      )}
+                      {sess.draft_data?.handover_reason && isHandover && (
+                        <span className="rounded-md bg-red-50 text-red-700 border border-red-200 px-1.5 py-0.5 text-[10px] font-bold">
+                          {sess.draft_data.handover_reason === 'CRISIS'
+                            ? '🚨 Krisis Psikologis'
+                            : sess.draft_data.handover_reason === 'MEDICAL_EMERGENCY'
+                            ? '🚨 Darurat Medis'
+                            : sess.draft_data.handover_reason === 'ONLINE_OR_HIGH_TICKET_PAYMENT'
+                            ? '💳 Online / Transfer Paket'
+                            : '💬 Butuh Praktisi'}
+                        </span>
+                      )}
                     </div>
 
                     {/* Last message snippet */}
@@ -497,7 +525,7 @@ export default function WaBotControlPanel() {
                       ) : isHandover ? (
                         <>
                           <Play className="h-3.5 w-3.5" />
-                          <span>Aktifkan Bot Kembali</span>
+                          <span>Aktifkan Kembali AI</span>
                         </>
                       ) : (
                         <>

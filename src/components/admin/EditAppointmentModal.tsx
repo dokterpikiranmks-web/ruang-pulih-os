@@ -14,6 +14,12 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { formatWITADateTime } from '@/lib/utils/timezone';
+import {
+  parseAppointmentServiceMeta,
+  SERVICE_PACKAGE_CATALOG,
+  type ServicePackageKey,
+  type SessionFormat,
+} from '@/lib/utils/service-meta';
 
 interface SlotItem {
   slot_start: string;
@@ -55,7 +61,8 @@ export default function EditAppointmentModal({
   onSuccess,
 }: EditAppointmentModalProps) {
   const [status, setStatus] = useState<AppointmentEditData['status']>('CONFIRMED');
-  const [packageType, setPackageType] = useState<'SINGLE_150K' | 'PACKAGE_3X_400K'>('SINGLE_150K');
+  const [packageType, setPackageType] = useState<ServicePackageKey>('SINGLE_150K');
+  const [sessionFormat, setSessionFormat] = useState<SessionFormat>('OFFLINE');
   const [amountPaid, setAmountPaid] = useState<number>(0);
   const [notes, setNotes] = useState<string>('');
 
@@ -72,12 +79,16 @@ export default function EditAppointmentModal({
 
   useEffect(() => {
     if (appointment && isOpen) {
+      const meta = parseAppointmentServiceMeta({
+        package_type: appointment.package_type,
+        notes: appointment.notes,
+        slot_start: appointment.slot_start,
+      });
       setStatus(appointment.status);
-      setPackageType(
-        appointment.package_type === 'PACKAGE_3X_400K' ? 'PACKAGE_3X_400K' : 'SINGLE_150K'
-      );
+      setPackageType(meta.serviceKey);
+      setSessionFormat(meta.format);
       setAmountPaid(appointment.amount_paid_idr || 0);
-      setNotes(appointment.notes || '');
+      setNotes(meta.cleanNotes);
 
       setIsRescheduling(false);
       setSelectedSlotStart(null);
@@ -98,7 +109,7 @@ export default function EditAppointmentModal({
     setIsLoadingSlots(true);
     setSelectedSlotStart(null);
     try {
-      const res = await fetch(`/api/appointments/slots?date=${dateStr}`);
+      const res = await fetch(`/api/appointments/slots?date=${dateStr}&service=ALL`);
       const data = await res.json();
       if (res.ok) {
         setSlots(data.slots || []);
@@ -126,7 +137,8 @@ export default function EditAppointmentModal({
     try {
       const payload: {
         status?: AppointmentEditData['status'];
-        package_type?: 'SINGLE_150K' | 'PACKAGE_3X_400K';
+        package_type?: ServicePackageKey;
+        session_format?: SessionFormat;
         complaint_summary?: string;
         amount_paid_idr?: number;
         slot_start?: string;
@@ -134,6 +146,7 @@ export default function EditAppointmentModal({
       } = {
         status,
         package_type: packageType,
+        session_format: SERVICE_PACKAGE_CATALOG[packageType].category === 'HIPNOTERAPI' ? sessionFormat : 'OFFLINE',
         complaint_summary: notes,
         amount_paid_idr: amountPaid,
       };
@@ -251,9 +264,7 @@ export default function EditAppointmentModal({
                     onClick={() => {
                       setStatus(st);
                       if (st === 'COMPLETED' && amountPaid === 0) {
-                        setAmountPaid(
-                          packageType === 'PACKAGE_3X_400K' ? 400000 : 150000
-                        );
+                        setAmountPaid(SERVICE_PACKAGE_CATALOG[packageType].priceIdr);
                       }
                     }}
                     className={`rounded-xl px-3 py-2 text-xs font-bold border transition text-center ${
@@ -306,44 +317,61 @@ export default function EditAppointmentModal({
               </div>
             )}
 
-            {/* Pilihan Paket */}
-            <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                Paket Terapi
+            {/* Pilihan Layanan & Paket */}
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-gray-700">
+                Layanan & Paket Terapi
               </label>
               <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPackageType('SINGLE_150K');
-                    if (status === 'COMPLETED') setAmountPaid(150000);
-                  }}
-                  className={`rounded-xl p-2.5 text-left border transition ${
-                    packageType === 'SINGLE_150K'
-                      ? 'border-klinik-primary bg-emerald-50/50 ring-1 ring-klinik-primary'
-                      : 'border-gray-200 bg-white hover:bg-gray-50'
-                  }`}
-                >
-                  <div className="font-bold text-xs text-klinik-primary">Sesi Awal</div>
-                  <div className="text-[11px] text-gray-500">Rp 150.000 (1 Sesi)</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPackageType('PACKAGE_3X_400K');
-                    if (status === 'COMPLETED') setAmountPaid(400000);
-                  }}
-                  className={`rounded-xl p-2.5 text-left border transition ${
-                    packageType === 'PACKAGE_3X_400K'
-                      ? 'border-klinik-primary bg-emerald-50/50 ring-1 ring-klinik-primary'
-                      : 'border-gray-200 bg-white hover:bg-gray-50'
-                  }`}
-                >
-                  <div className="font-bold text-xs text-klinik-primary">Paket 3 Sesi</div>
-                  <div className="text-[11px] text-gray-500">Rp 400.000</div>
-                </button>
+                {(
+                  [
+                    { key: 'SINGLE_150K', title: 'Totok Saraf 1 Sesi', price: 'Rp 150.000' },
+                    { key: 'PACKAGE_3X_400K', title: 'Totok Saraf 3 Sesi', price: 'Rp 400.000' },
+                    { key: 'HIPNOTERAPI_KONSULTASI', title: 'Hipno Konsultasi', price: 'Rp 300.000' },
+                    { key: 'HIPNOTERAPI_LENGKAP', title: 'Hipno Lengkap', price: 'Rp 600.000' },
+                    { key: 'HIPNOTERAPI_PAKET_3', title: 'Hipno Paket 3x', price: 'Rp 1.500.000' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setPackageType(opt.key);
+                      if (!opt.key.startsWith('HIPNOTERAPI')) setSessionFormat('OFFLINE');
+                      if (status === 'COMPLETED') {
+                        setAmountPaid(SERVICE_PACKAGE_CATALOG[opt.key].priceIdr);
+                      }
+                    }}
+                    className={`rounded-xl p-2.5 text-left border transition ${
+                      packageType === opt.key
+                        ? 'border-klinik-primary bg-emerald-50/50 ring-1 ring-klinik-primary'
+                        : 'border-gray-200 bg-white hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="font-bold text-xs text-klinik-primary">{opt.title}</div>
+                    <div className="text-[11px] text-gray-500">{opt.price}</div>
+                  </button>
+                ))}
               </div>
+              {SERVICE_PACKAGE_CATALOG[packageType].category === 'HIPNOTERAPI' && (
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-[11px] font-bold text-gray-600">Format:</span>
+                  {(['OFFLINE', 'ONLINE'] as const).map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => setSessionFormat(fmt)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold border transition ${
+                        sessionFormat === fmt
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                          : 'border-gray-200 bg-white text-gray-600'
+                      }`}
+                    >
+                      {fmt === 'OFFLINE' ? 'Offline Klinik' : 'Online Video Call'}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Reschedule Section Toggle */}

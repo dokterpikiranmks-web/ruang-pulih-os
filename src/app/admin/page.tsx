@@ -28,6 +28,7 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
 import { getTrafficSourceBadge } from '@/lib/utils/utm';
+import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
 import ManualBookingModal from '@/components/admin/ManualBookingModal';
 import EditAppointmentModal from '@/components/admin/EditAppointmentModal';
 import WaBotControlPanel from '@/components/admin/WaBotControlPanel';
@@ -547,6 +548,11 @@ export default function AdminDashboardPage() {
                   {filteredAppointments.map((appt) => {
                     const isCompleted = appt.status === 'COMPLETED';
                     const isNoShow = appt.status === 'NO_SHOW';
+                    const serviceMeta = parseAppointmentServiceMeta({
+                      package_type: appt.package_type,
+                      notes: appt.notes,
+                      slot_start: appt.slot_start,
+                    });
                     const sourceBadge = getTrafficSourceBadge({
                       utm_campaign: appt.utm_campaign,
                       utm_source: appt.utm_source,
@@ -596,17 +602,24 @@ export default function AdminDashboardPage() {
                         </td>
 
                         <td className="py-3 px-3">
-                          <span
-                            className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                              appt.package_type === 'PACKAGE_3X_400K'
-                                ? 'bg-purple-50 text-purple-800 border border-purple-200'
-                                : 'bg-gray-100 text-gray-700 border border-gray-200'
-                            }`}
-                          >
-                            {appt.package_type === 'PACKAGE_3X_400K'
-                              ? 'Paket 3 Sesi (Rp 400k)'
-                              : '1 Sesi (Rp 150k)'}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                serviceMeta.category === 'HIPNOTERAPI'
+                                  ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                  : appt.package_type === 'PACKAGE_3X_400K'
+                                  ? 'bg-purple-50 text-purple-800 border border-purple-200'
+                                  : 'bg-gray-100 text-gray-700 border border-gray-200'
+                              }`}
+                            >
+                              {serviceMeta.shortLabel}
+                            </span>
+                            {serviceMeta.format === 'ONLINE' && (
+                              <span className="inline-block rounded-md bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[9px] font-bold text-sky-800">
+                                Online
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         <td className="py-3 px-3">
@@ -656,9 +669,7 @@ export default function AdminDashboardPage() {
                                 type="button"
                                 onClick={() => {
                                   setActiveModalAppt(appt);
-                                  setModalAmountPaid(
-                                    appt.package_type === 'PACKAGE_3X_400K' ? 400000 : 150000
-                                  );
+                                  setModalAmountPaid(serviceMeta.priceIdr);
                                 }}
                                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
                               >

@@ -3,6 +3,7 @@
 import { Calendar, MessageCircle } from 'lucide-react';
 import { trackPixelEvent } from '@/lib/utils/meta-pixel';
 import { getStoredUTM } from '@/lib/utils/utm';
+import { buildClinicWaUrl } from '@/lib/config/clinic';
 
 interface StickyMobileActionBarProps {
   onSelectSchedule: () => void;
@@ -27,7 +28,7 @@ export default function StickyMobileActionBar({
 
     // 3. Compose friendly automatic WhatsApp message
     const message = `Halo Admin Ruang Pulih, saya melihat info dari Website Ruang Pulih Makassar dan ingin tanya/daftar sesi Totok Saraf.\n\n[Sumber: Website | Ref: ${refCode}]`;
-    const waUrl = `https://wa.me/62811443327?text=${encodeURIComponent(message)}`;
+    const waUrl = buildClinicWaUrl(message);
 
     window.open(waUrl, '_blank', 'noopener,noreferrer');
   };

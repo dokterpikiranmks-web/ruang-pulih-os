@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     if (!phoneResult.isValid) {
       return NextResponse.json(
         {
-          error: 'Nomor WhatsApp tidak valid. Gunakan format nomor handphone Indonesia (contoh: 0811443327).',
+          error: 'Nomor WhatsApp tidak valid. Gunakan format nomor handphone Indonesia (contoh: 081234567890).',
           code: 'INVALID_PHONE_NUMBER',
         },
         { status: 400 }
@@ -291,7 +291,6 @@ Sampai jumpa di Ruang Pulih Makassar!`;
         const sendResult = await sendWhatsAppViaFonnte({
           target: normalizedPhone,
           message: bookingMessageBody,
-          delay: '2-5',
           timeoutMs: 4000,
         });
 

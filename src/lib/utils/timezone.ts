@@ -23,6 +23,8 @@ export interface AppointmentSlot {
   slot_end: string;   // ISO 8601 string with +08:00 offset
   session_name: string; // e.g. "Sesi Pagi", "Sesi Sore", "Sesi Malam"
   time_label: string; // e.g. "10:00 - 11:00 WITA"
+  service_category?: 'TOTOK_SARAF' | 'HIPNOTERAPI';
+  allowed_formats?: Array<'OFFLINE' | 'ONLINE'>;
 }
 
 export interface WATriggerSchedule {
@@ -134,7 +136,72 @@ export const DAILY_SLOT_STARTS = [
 ] as const;
 
 /**
- * Generate the 3 standard therapy slots for a given WITA date (format 'YYYY-MM-DD').
+ * Hipnoterapi Klinis & Konseling appointment slot definitions (anti-collision with Totok Saraf):
+ * 1. Sesi Siang Hipnoterapi: 12:30 – 14:30 WITA (Klinik / Offline)
+ * 2. Sesi Malam Hipnoterapi: 20:30 – 22:00 WITA (Klinik / Online)
+ */
+export const HIPNOTERAPI_SLOT_STARTS = [
+  {
+    name: 'Hipnoterapi Siang (Klinik)',
+    hour: 12,
+    minute: 30,
+    durationMinutes: 120,
+    allowedFormats: ['OFFLINE'] as Array<'OFFLINE' | 'ONLINE'>,
+  },
+  {
+    name: 'Hipnoterapi Malam (Klinik/Online)',
+    hour: 20,
+    minute: 30,
+    durationMinutes: 90,
+    allowedFormats: ['OFFLINE', 'ONLINE'] as Array<'OFFLINE' | 'ONLINE'>,
+  },
+] as const;
+
+function buildSlotFromDefinition(
+  dateStr: string,
+  slot: {
+    name: string;
+    hour: number;
+    minute: number;
+    durationMinutes: number;
+    serviceCategory: 'TOTOK_SARAF' | 'HIPNOTERAPI';
+    allowedFormats: Array<'OFFLINE' | 'ONLINE'>;
+  }
+): AppointmentSlot {
+  const [y, m, d] = dateStr.split('-').map((v) => parseInt(v, 10));
+  if (!y || !m || !d) {
+    throw new Error(`Invalid date string: ${dateStr}. Expected YYYY-MM-DD.`);
+  }
+
+  const slotStartIso = createWITAISOString(y, m, d, slot.hour, slot.minute, 0);
+  const startDate = new Date(slotStartIso);
+  const endDate = new Date(startDate.getTime() + slot.durationMinutes * 60 * 1000);
+  const endParts = getWITAParts(endDate);
+  const slotEndIso = createWITAISOString(
+    endParts.year,
+    endParts.month,
+    endParts.day,
+    endParts.hour,
+    endParts.minute,
+    0
+  );
+
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  const startStr = `${pad(slot.hour)}:${pad(slot.minute)}`;
+  const endStr = `${pad(endParts.hour)}:${pad(endParts.minute)}`;
+
+  return {
+    slot_start: slotStartIso,
+    slot_end: slotEndIso,
+    session_name: slot.name,
+    time_label: `${startStr} - ${endStr} WITA`,
+    service_category: slot.serviceCategory,
+    allowed_formats: slot.allowedFormats,
+  };
+}
+
+/**
+ * Generate the 3 standard Totok Saraf therapy slots for a given WITA date (format 'YYYY-MM-DD').
  */
 export function calculateDaySlots(dateStr: string): AppointmentSlot[] {
   const [y, m, d] = dateStr.split('-').map((v) => parseInt(v, 10));
@@ -142,35 +209,46 @@ export function calculateDaySlots(dateStr: string): AppointmentSlot[] {
     throw new Error(`Invalid date string: ${dateStr}. Expected YYYY-MM-DD.`);
   }
 
-  const durationMinutes = 60; // 60 min session
+  return DAILY_SLOT_STARTS.map((slot) =>
+    buildSlotFromDefinition(dateStr, {
+      name: slot.name,
+      hour: slot.hour,
+      minute: slot.minute,
+      durationMinutes: 60,
+      serviceCategory: 'TOTOK_SARAF',
+      allowedFormats: ['OFFLINE'],
+    })
+  );
+}
 
-  return DAILY_SLOT_STARTS.map((slot) => {
-    const slotStartIso = createWITAISOString(y, m, d, slot.hour, slot.minute, 0);
+/**
+ * Generate the 2 Hipnoterapi Klinis & Konseling slots (12:30 & 20:30 WITA) for a given WITA date.
+ */
+export function calculateHipnoterapiDaySlots(dateStr: string): AppointmentSlot[] {
+  const [y, m, d] = dateStr.split('-').map((v) => parseInt(v, 10));
+  if (!y || !m || !d) {
+    throw new Error(`Invalid date string: ${dateStr}. Expected YYYY-MM-DD.`);
+  }
 
-    // Calculate slot end (+60 minutes)
-    const startDate = new Date(slotStartIso);
-    const endDate = new Date(startDate.getTime() + durationMinutes * 60 * 1000);
-    const endParts = getWITAParts(endDate);
-    const slotEndIso = createWITAISOString(
-      endParts.year,
-      endParts.month,
-      endParts.day,
-      endParts.hour,
-      endParts.minute,
-      0
-    );
+  return HIPNOTERAPI_SLOT_STARTS.map((slot) =>
+    buildSlotFromDefinition(dateStr, {
+      name: slot.name,
+      hour: slot.hour,
+      minute: slot.minute,
+      durationMinutes: slot.durationMinutes,
+      serviceCategory: 'HIPNOTERAPI',
+      allowedFormats: [...slot.allowedFormats],
+    })
+  );
+}
 
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const startStr = `${pad(slot.hour)}:${pad(slot.minute)}`;
-    const endStr = `${pad(endParts.hour)}:${pad(endParts.minute)}`;
-
-    return {
-      slot_start: slotStartIso,
-      slot_end: slotEndIso,
-      session_name: slot.name,
-      time_label: `${startStr} - ${endStr} WITA`,
-    };
-  });
+/**
+ * Generate all 5 non-overlapping daily slots (Totok Saraf + Hipnoterapi) sorted chronologically.
+ */
+export function calculateAllDaySlots(dateStr: string): AppointmentSlot[] {
+  return [...calculateDaySlots(dateStr), ...calculateHipnoterapiDaySlots(dateStr)].sort(
+    (a, b) => new Date(a.slot_start).getTime() - new Date(b.slot_start).getTime()
+  );
 }
 
 /**

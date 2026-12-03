@@ -128,7 +128,6 @@ export async function processWaQueueBatch(admin: any, options?: { limit?: number
     const sendResult = await sendWhatsAppMessage({
       target: targetPhone,
       message: item.message_body,
-      delay: '3-7',
     });
 
     if (sendResult.success) {

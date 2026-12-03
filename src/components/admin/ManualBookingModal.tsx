@@ -16,6 +16,11 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { formatWITADate } from '@/lib/utils/timezone';
+import {
+  SERVICE_PACKAGE_CATALOG,
+  type ServicePackageKey,
+  type SessionFormat,
+} from '@/lib/utils/service-meta';
 
 interface PatientSearchResult {
   id: string;
@@ -59,7 +64,8 @@ export default function ManualBookingModal({
   const [age, setAge] = useState<string>('');
   const [address, setAddress] = useState('');
   const [complaintSummary, setComplaintSummary] = useState('');
-  const [packageType, setPackageType] = useState<'SINGLE_150K' | 'PACKAGE_3X_400K'>('SINGLE_150K');
+  const [packageType, setPackageType] = useState<ServicePackageKey>('SINGLE_150K');
+  const [sessionFormat, setSessionFormat] = useState<SessionFormat>('OFFLINE');
   const [sendWa, setSendWa] = useState(true);
 
   // Slot & Date state
@@ -90,6 +96,7 @@ export default function ManualBookingModal({
       setAddress('');
       setComplaintSummary('');
       setPackageType('SINGLE_150K');
+      setSessionFormat('OFFLINE');
       setSendWa(true);
       setSelectedSlotStart(null);
       setErrorMsg(null);
@@ -121,12 +128,14 @@ export default function ManualBookingModal({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Fetch slots when selectedDate changes
-  const fetchSlots = useCallback(async (dateStr: string) => {
+  // Fetch slots when selectedDate or package category changes
+  const activeCategory = SERVICE_PACKAGE_CATALOG[packageType].category;
+
+  const fetchSlots = useCallback(async (dateStr: string, category: 'TOTOK_SARAF' | 'HIPNOTERAPI') => {
     setIsLoadingSlots(true);
     setSelectedSlotStart(null);
     try {
-      const res = await fetch(`/api/appointments/slots?date=${dateStr}`);
+      const res = await fetch(`/api/appointments/slots?date=${dateStr}&service=${category}`);
       const data = await res.json();
       if (res.ok) {
         setSlots(data.slots || []);
@@ -140,9 +149,9 @@ export default function ManualBookingModal({
 
   useEffect(() => {
     if (isOpen) {
-      fetchSlots(selectedDate);
+      fetchSlots(selectedDate, activeCategory);
     }
-  }, [isOpen, selectedDate, fetchSlots]);
+  }, [isOpen, selectedDate, activeCategory, fetchSlots]);
 
   const handleSelectPatient = (patient: PatientSearchResult) => {
     setSelectedPatientId(patient.id);
@@ -184,6 +193,7 @@ export default function ManualBookingModal({
           address: address.trim() || null,
           complaint_summary: complaintSummary.trim() || null,
           package_type: packageType,
+          session_format: activeCategory === 'HIPNOTERAPI' ? sessionFormat : 'OFFLINE',
           slot_start: selectedSlotStart,
           send_wa_notification: sendWa,
         }),
@@ -342,7 +352,7 @@ export default function ManualBookingModal({
                     required
                     value={whatsapp}
                     onChange={(e) => setWhatsapp(e.target.value)}
-                    placeholder="0811xxxxxxxx"
+                    placeholder="081xxxxxxxx"
                     className="w-full rounded-xl border border-gray-200 py-2 pl-9 pr-3 text-xs font-mono focus:border-klinik-primary focus:outline-hidden focus:ring-1 focus:ring-klinik-primary"
                   />
                 </div>
@@ -380,44 +390,62 @@ export default function ManualBookingModal({
               </div>
             </div>
 
-            {/* Pilihan Paket Terapi */}
-            <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                Paket Terapi
+            {/* Pilihan Layanan & Paket Terapi */}
+            <div className="space-y-2.5">
+              <label className="block text-xs font-bold text-gray-700">
+                Pilihan Layanan & Paket (Totok Saraf / Hipnoterapi Klinis)
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPackageType('SINGLE_150K')}
-                  className={`rounded-xl p-3 text-left border transition ${
-                    packageType === 'SINGLE_150K'
-                      ? 'border-klinik-primary bg-emerald-50/50 ring-1 ring-klinik-primary'
-                      : 'border-gray-200 bg-white hover:bg-gray-50'
-                  }`}
-                >
-                  <div className="font-bold text-xs text-klinik-primary">
-                    Sesi Awal / Kontrol
-                  </div>
-                  <div className="text-[11px] font-bold text-emerald-700">Rp 150.000</div>
-                  <div className="text-[10px] text-gray-400">1 Sesi Terapi Holistik (60 mnt)</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPackageType('PACKAGE_3X_400K')}
-                  className={`rounded-xl p-3 text-left border transition ${
-                    packageType === 'PACKAGE_3X_400K'
-                      ? 'border-klinik-primary bg-emerald-50/50 ring-1 ring-klinik-primary'
-                      : 'border-gray-200 bg-white hover:bg-gray-50'
-                  }`}
-                >
-                  <div className="font-bold text-xs text-klinik-primary">
-                    Paket Pemulihan 3 Sesi
-                  </div>
-                  <div className="text-[11px] font-bold text-emerald-700">Rp 400.000</div>
-                  <div className="text-[10px] text-gray-400">Hemat Rp 50.000 (3x kunjungan)</div>
-                </button>
+                {(
+                  [
+                    { key: 'SINGLE_150K', title: 'Totok Saraf — 1 Sesi', price: 'Rp 150.000', desc: '1x Terapi Fisik (60 mnt)' },
+                    { key: 'PACKAGE_3X_400K', title: 'Totok Saraf — Paket 3 Sesi', price: 'Rp 400.000', desc: 'Hemat Rp 50rb (3x kunjungan)' },
+                    { key: 'HIPNOTERAPI_KONSULTASI', title: 'Hipnoterapi — Konsultasi', price: 'Rp 300.000', desc: 'Asesmen Mendalam (90 mnt)' },
+                    { key: 'HIPNOTERAPI_LENGKAP', title: 'Hipnoterapi — Sesi Lengkap', price: 'Rp 600.000', desc: 'Konsultasi + Konseling + Hipno (2 jam)' },
+                    { key: 'HIPNOTERAPI_PAKET_3', title: 'Hipnoterapi — Paket 3 Sesi', price: 'Rp 1.500.000', desc: '3x Sesi Lengkap + Pendampingan 21 Hari' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setPackageType(opt.key);
+                      if (!opt.key.startsWith('HIPNOTERAPI')) {
+                        setSessionFormat('OFFLINE');
+                      }
+                    }}
+                    className={`rounded-xl p-3 text-left border transition ${
+                      packageType === opt.key
+                        ? 'border-klinik-primary bg-emerald-50/50 ring-1 ring-klinik-primary'
+                        : 'border-gray-200 bg-white hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="font-bold text-xs text-klinik-primary">{opt.title}</div>
+                    <div className="text-[11px] font-bold text-emerald-700">{opt.price}</div>
+                    <div className="text-[10px] text-gray-400">{opt.desc}</div>
+                  </button>
+                ))}
               </div>
+
+              {activeCategory === 'HIPNOTERAPI' && (
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-[11px] font-bold text-gray-600">Format Sesi:</span>
+                  {(['OFFLINE', 'ONLINE'] as const).map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => setSessionFormat(fmt)}
+                      className={`rounded-lg px-3 py-1 text-[11px] font-bold border transition ${
+                        sessionFormat === fmt
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                          : 'border-gray-200 bg-white text-gray-600'
+                      }`}
+                    >
+                      {fmt === 'OFFLINE' ? 'Offline (Klinik Makassar)' : 'Online (Video Call)'}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Pemilihan Tanggal & Sesi Jam (3 Sesi WITA) */}

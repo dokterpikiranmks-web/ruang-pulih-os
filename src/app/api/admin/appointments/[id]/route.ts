@@ -6,6 +6,15 @@ import {
   getWITAParts,
   createWITAISOString,
 } from '@/lib/utils/timezone';
+import {
+  encodeServiceNotes,
+  inferSlotDurationMinutes,
+  parseAppointmentServiceMeta,
+  SERVICE_PACKAGE_CATALOG,
+  toDbPackageType,
+  type ServicePackageKey,
+  type SessionFormat,
+} from '@/lib/utils/service-meta';
 import { sendWhatsAppViaFonnte } from '@/lib/wa/fonnte';
 import {
   buildPreVisitReminderInserts,
@@ -20,7 +29,16 @@ const EditAppointmentSchema = z.object({
     .enum(['BOOKED', 'CONFIRMED', 'COMPLETED', 'NO_SHOW', 'RESCHEDULED', 'CANCELLED'])
     .optional(),
   complaint_summary: z.string().optional().nullable(),
-  package_type: z.enum(['SINGLE_150K', 'PACKAGE_3X_400K']).optional(),
+  package_type: z
+    .enum([
+      'SINGLE_150K',
+      'PACKAGE_3X_400K',
+      'HIPNOTERAPI_KONSULTASI',
+      'HIPNOTERAPI_LENGKAP',
+      'HIPNOTERAPI_PAKET_3',
+    ])
+    .optional(),
+  session_format: z.enum(['OFFLINE', 'ONLINE']).optional(),
   amount_paid_idr: z.number().int().min(0).optional(),
   notify_patient_wa: z.boolean().optional().default(false),
 });
@@ -67,6 +85,17 @@ export async function PATCH(
       pin_last4: string;
     };
 
+    const existingMeta = parseAppointmentServiceMeta({
+      package_type: currentAppt.package_type,
+      notes: currentAppt.notes,
+      slot_start: currentAppt.slot_start,
+    });
+
+    const activeServiceKey: ServicePackageKey =
+      (payload.package_type as ServicePackageKey | undefined) || existingMeta.serviceKey;
+    const activeFormat: SessionFormat = payload.session_format || existingMeta.format;
+    const activeServiceDef = SERVICE_PACKAGE_CATALOG[activeServiceKey];
+
     const updateData: {
       slot_start?: string;
       slot_end?: string;
@@ -89,7 +118,8 @@ export async function PATCH(
         );
       }
 
-      const slotEndDate = new Date(slotStartDate.getTime() + 60 * 60 * 1000);
+      const durationMinutes = inferSlotDurationMinutes(slotStartDate, activeServiceKey);
+      const slotEndDate = new Date(slotStartDate.getTime() + durationMinutes * 60 * 1000);
       const endParts = getWITAParts(slotEndDate);
       const newSlotEndIso = createWITAISOString(
         endParts.year,
@@ -104,7 +134,6 @@ export async function PATCH(
       updateData.slot_end = newSlotEndIso;
       isSlotChanged = true;
 
-      // If status is not explicitly set, keep it active (CONFIRMED)
       if (!payload.status) {
         updateData.status = 'CONFIRMED';
       }
@@ -116,22 +145,22 @@ export async function PATCH(
     }
 
     // 4. Handle other metadata fields
-    if (payload.complaint_summary !== undefined) {
-      updateData.notes = payload.complaint_summary;
+    if (payload.complaint_summary !== undefined || payload.package_type || payload.session_format) {
+      const baseNote =
+        payload.complaint_summary !== undefined
+          ? payload.complaint_summary
+          : existingMeta.cleanNotes;
+      updateData.notes = encodeServiceNotes(baseNote, activeServiceKey, activeFormat);
     }
 
     if (payload.package_type) {
-      updateData.package_type = payload.package_type;
+      updateData.package_type = toDbPackageType(activeServiceKey);
     }
 
     if (payload.amount_paid_idr !== undefined) {
       updateData.amount_paid_idr = payload.amount_paid_idr;
     } else if (payload.status === 'COMPLETED' && currentAppt.amount_paid_idr === 0) {
-      // Default auto-fill amount paid for completed session if not set
-      updateData.amount_paid_idr =
-        (updateData.package_type || currentAppt.package_type) === 'PACKAGE_3X_400K'
-          ? 400000
-          : 150000;
+      updateData.amount_paid_idr = activeServiceDef.priceIdr;
     }
 
     // 5. Execute appointment update with collision check
@@ -189,7 +218,6 @@ export async function PATCH(
     // 7. Handle Slot Change WA notifications & always re-enqueue H-1 / H-2h reminders
     let waNotified = false;
     if (isSlotChanged && slotStartDate) {
-      // Cancel previous pending messages so old time reminders don't send
       await admin
         .from('wa_queue')
         .update({ status: 'CANCELLED', last_error: 'Jadwal dipindahkan oleh praktisi.' })
@@ -208,13 +236,12 @@ export async function PATCH(
       if (payload.notify_patient_wa && patient?.whatsapp) {
         const formattedDateTime = formatWITADateTime(slotStartDate);
         const intakeUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/intake/${patient.magic_token}`;
-        const activePkg = updateData.package_type || currentAppt.package_type;
 
-        rescheduleMsg = `Halo *${patient.full_name}*, jadwal terapi Anda di *Ruang Pulih Makassar* telah disesuaikan oleh praktisi:
+        rescheduleMsg = `Halo *${patient.full_name}*, jadwal ${activeServiceDef.category === 'HIPNOTERAPI' ? 'Konseling & Hipnoterapi Klinis' : 'terapi'} Anda di *Ruang Pulih Makassar* telah disesuaikan oleh praktisi:
 
 📅 *Jadwal Baru:* ${formattedDateTime}
-📍 *Alamat:* Jl. Batua Raya 10B No. 9, Makassar (Maps: ${gmapsUrl})
-🏷️ *Paket:* ${activePkg === 'SINGLE_150K' ? 'Sesi Awal (Rp 150.000)' : 'Paket Pemulihan 3 Sesi (Rp 400.000)'}
+📍 *${activeFormat === 'ONLINE' ? 'Format:* Online Video Call' : `Alamat:* Jl. Batua Raya 10B No. 9, Makassar (Maps: ${gmapsUrl})`}
+🏷️ *Paket:* ${activeServiceDef.label}
 
 Silakan lengkapi pra-pemeriksaan mandiri Anda sebelum hadir:
 🔗 ${intakeUrl} (PIN: ${patient.pin_last4})
@@ -239,6 +266,10 @@ Sampai jumpa di Ruang Pulih Makassar!`;
             patientId: patient.id,
             fullName: patient.full_name,
             slotStart: payload.slot_start!,
+            serviceCategory: activeServiceDef.category,
+            sessionFormat: activeFormat,
+            packageType: updatedAppt.package_type,
+            notes: updatedAppt.notes,
             nowMs,
             gmapsUrl,
             hasBookingTicket: payload.notify_patient_wa,
@@ -258,7 +289,6 @@ Sampai jumpa di Ruang Pulih Makassar!`;
             const fonnteRes = await sendWhatsAppViaFonnte({
               target: patient.whatsapp,
               message: rescheduleMsg,
-              delay: '2-5',
               timeoutMs: 4000,
             });
             if (fonnteRes.success) {

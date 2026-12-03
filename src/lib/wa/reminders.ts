@@ -6,6 +6,9 @@
  * - Admin edit/reschedule (/api/admin/appointments/[id])
  * - Patient reschedule (/api/appointments/reschedule)
  * - 24/7 WA Bot auto-booking (receptionist-engine.ts)
+ *
+ * Supports dual-service templates (Totok Saraf vs Hipnoterapi Klinis Offline/Online)
+ * with clean text compatible with Fonnte Free package (no URLs or control characters).
  */
 
 import {
@@ -13,6 +16,11 @@ import {
   formatWITATime,
   getWITAParts,
 } from '@/lib/utils/timezone';
+import {
+  parseAppointmentServiceMeta,
+  type ServiceCategory,
+  type SessionFormat,
+} from '@/lib/utils/service-meta';
 import type { WATriggerType } from '@/types/database';
 
 export interface WAQueueInsertRow {
@@ -32,6 +40,10 @@ export interface BuildPreVisitRemindersInput {
   slotStart: string;
   nowMs?: number;
   gmapsUrl?: string;
+  serviceCategory?: ServiceCategory;
+  sessionFormat?: SessionFormat;
+  packageType?: string | null;
+  notes?: string | null;
   /**
    * Whether an immediate BOOKING confirmation message is already being sent right now.
    * When false (e.g. silent admin booking), evening H-1 bookings can still queue an H-1 reminder immediately if within window.
@@ -39,18 +51,66 @@ export interface BuildPreVisitRemindersInput {
   hasBookingTicket?: boolean;
 }
 
+function resolveServiceContext(input: {
+  serviceCategory?: ServiceCategory;
+  sessionFormat?: SessionFormat;
+  packageType?: string | null;
+  notes?: string | null;
+  slotStart?: string;
+}): { category: ServiceCategory; format: SessionFormat } {
+  if (input.serviceCategory) {
+    return {
+      category: input.serviceCategory,
+      format: input.sessionFormat || 'OFFLINE',
+    };
+  }
+  const meta = parseAppointmentServiceMeta({
+    package_type: input.packageType,
+    notes: input.notes,
+    slot_start: input.slotStart,
+  });
+  return {
+    category: meta.category,
+    format: input.sessionFormat || meta.format,
+  };
+}
+
 export function buildHMinus1MessageBody(params: {
   fullName: string;
   formattedTime: string;
+  serviceCategory?: ServiceCategory;
+  sessionFormat?: SessionFormat;
 }): string {
-  return `Halo *${params.fullName}*, kami ingin mengingatkan jadwal terapi Anda di Ruang Pulih Makassar besok pukul ${params.formattedTime} di Jl. Batua Raya 10B No. 9, Makassar.\n\nMohon pastikan kehadiran Anda tepat waktu. Jika berhalangan hadir atau ingin mengubah jam, silakan balas pesan ini agar slot dapat kami sesuaikan. Terima kasih!`;
+  const category = params.serviceCategory || 'TOTOK_SARAF';
+  const format = params.sessionFormat || 'OFFLINE';
+
+  if (category === 'HIPNOTERAPI') {
+    if (format === 'ONLINE') {
+      return `Halo *${params.fullName}*, pengingat jadwal sesi *Konseling & Hipnoterapi Klinis (Online Video Call)* Anda bersama Ruang Pulih Makassar besok pukul ${params.formattedTime}.\n\nMohon siapkan ruangan yang tenang, privat, dan koneksi internet stabil. Jika berhalangan atau ingin ubah jadwal, balas pesan ini ya. Terima kasih.`;
+    }
+    return `Halo *${params.fullName}*, pengingat jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di Ruang Pulih Makassar besok pukul ${params.formattedTime} di Jl. Batua Raya 10B No. 9, Makassar.\n\nMohon hadir 10 menit lebih awal. Jika berhalangan hadir atau ingin mengubah jam, balas pesan ini agar slot dapat kami sesuaikan. Terima kasih.`;
+  }
+
+  return `Halo *${params.fullName}*, pengingat jadwal *Totok Saraf* Anda di Ruang Pulih Makassar besok pukul ${params.formattedTime} di Jl. Batua Raya 10B No. 9, Makassar.\n\nMohon pastikan kehadiran Anda tepat waktu. Jika berhalangan hadir atau ingin mengubah jam, balas pesan ini agar slot dapat kami sesuaikan. Terima kasih.`;
 }
 
 export function buildHMinus2hMessageBody(params: {
   fullName: string;
   formattedTime: string;
+  serviceCategory?: ServiceCategory;
+  sessionFormat?: SessionFormat;
 }): string {
-  return `Halo *${params.fullName}*, pengingat keberangkatan: Sesi terapi Anda di Ruang Pulih Makassar akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nRuangan dan terapis kami di Jl. Batua Raya 10B No. 9, Makassar siap menyambut Anda. Hati-hati di jalan!`;
+  const category = params.serviceCategory || 'TOTOK_SARAF';
+  const format = params.sessionFormat || 'OFFLINE';
+
+  if (category === 'HIPNOTERAPI') {
+    if (format === 'ONLINE') {
+      return `Halo *${params.fullName}*, pengingat sesi: *Konseling & Hipnoterapi Klinis (Online)* Anda akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nSilakan siapkan tempat duduk nyaman, suasana tenang, serta earphone bila ada. Praktisi kami siap memandu Anda.`;
+    }
+    return `Halo *${params.fullName}*, pengingat keberangkatan: Sesi *Konseling & Hipnoterapi Klinis* Anda di Ruang Pulih Makassar akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nRuangan konsultasi yang tenang dan praktisi kami di Jl. Batua Raya 10B No. 9, Makassar siap menyambut Anda. Hati-hati di jalan.`;
+  }
+
+  return `Halo *${params.fullName}*, pengingat keberangkatan: Sesi *Totok Saraf* Anda di Ruang Pulih Makassar akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nRuangan dan terapis kami di Jl. Batua Raya 10B No. 9, Makassar siap menyambut Anda. Hati-hati di jalan.`;
 }
 
 /**
@@ -73,6 +133,14 @@ export function buildPreVisitReminderInserts(
   if (diffMinutesToSlot <= 30) {
     return [];
   }
+
+  const serviceCtx = resolveServiceContext({
+    serviceCategory: input.serviceCategory,
+    sessionFormat: input.sessionFormat,
+    packageType: input.packageType,
+    notes: input.notes,
+    slotStart: input.slotStart,
+  });
 
   const triggers = calculateWAFollowUpTriggers(input.slotStart);
   const formattedTime = formatWITATime(slotStartDate);
@@ -100,6 +168,8 @@ export function buildPreVisitReminderInserts(
         message_body: buildHMinus1MessageBody({
           fullName: input.fullName,
           formattedTime,
+          serviceCategory: serviceCtx.category,
+          sessionFormat: serviceCtx.format,
         }),
         status: 'PENDING',
         retry_count: 0,
@@ -120,6 +190,8 @@ export function buildPreVisitReminderInserts(
         message_body: buildHMinus1MessageBody({
           fullName: input.fullName,
           formattedTime,
+          serviceCategory: serviceCtx.category,
+          sessionFormat: serviceCtx.format,
         }),
         status: 'PENDING',
         retry_count: 0,
@@ -138,6 +210,8 @@ export function buildPreVisitReminderInserts(
       message_body: buildHMinus2hMessageBody({
         fullName: input.fullName,
         formattedTime,
+        serviceCategory: serviceCtx.category,
+        sessionFormat: serviceCtx.format,
       }),
       status: 'PENDING',
       retry_count: 0,
@@ -152,6 +226,8 @@ export function buildPreVisitReminderInserts(
       message_body: buildHMinus2hMessageBody({
         fullName: input.fullName,
         formattedTime,
+        serviceCategory: serviceCtx.category,
+        sessionFormat: serviceCtx.format,
       }),
       status: 'PENDING',
       retry_count: 0,
@@ -171,7 +247,7 @@ export async function backfillMissingRemindersForActiveAppointments(admin: any, 
 
   const { data: activeAppts, error: apptErr } = await admin
     .from('appointments')
-    .select('id, patient_id, slot_start, status, patients(id, full_name, whatsapp)')
+    .select('id, patient_id, slot_start, status, package_type, notes, patients(id, full_name, whatsapp)')
     .in('status', ['BOOKED', 'CONFIRMED'])
     .gt('slot_start', nowIso)
     .order('slot_start', { ascending: true });
@@ -185,6 +261,8 @@ export async function backfillMissingRemindersForActiveAppointments(admin: any, 
     patient_id: string;
     slot_start: string;
     status: string;
+    package_type?: string | null;
+    notes?: string | null;
     patients?: { id: string; full_name: string; whatsapp: string } | null;
   }>;
 
@@ -228,8 +306,10 @@ export async function backfillMissingRemindersForActiveAppointments(admin: any, 
       patientId: appt.patient_id,
       fullName: appt.patients.full_name || 'Bapak/Ibu',
       slotStart: appt.slot_start,
+      packageType: appt.package_type,
+      notes: appt.notes,
       nowMs,
-      hasBookingTicket: true, // Treat existing appointments as already having received booking confirmation
+      hasBookingTicket: true,
     });
 
     const missing = candidates.filter((c) => !existingTriggers.has(c.trigger_type));

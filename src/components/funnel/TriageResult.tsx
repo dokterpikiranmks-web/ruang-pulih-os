@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { ShieldCheck, MessageCircle, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { trackPixelEvent } from '@/lib/utils/meta-pixel';
+import { buildClinicWaUrl, CLINIC_WA_DISPLAY } from '@/lib/config/clinic';
 
 export interface TriageAnalysisData {
   severity_label: string;
@@ -45,9 +46,9 @@ export default function TriageResult({ analysis, onProceedToBooking }: TriageRes
 
   const isColdLead = analysis.lead_temperature === 'COLD' && !forceShowBooking;
 
-  const waConsultUrl = `https://wa.me/62811443327?text=${encodeURIComponent(
+  const waConsultUrl = buildClinicWaUrl(
     `Halo Ruang Pulih Makassar, saya baru saja mengisi kuis analisa kondisi (${analysis.severity_label}). Saya ingin konsultasi ringan terlebih dahulu via WhatsApp.`
-  )}`;
+  );
 
   return (
     <div className="mx-auto w-full max-w-xl space-y-6">
@@ -200,7 +201,7 @@ export default function TriageResult({ analysis, onProceedToBooking }: TriageRes
               className="flex min-h-[56px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-bold text-white shadow-md transition hover:bg-emerald-700 active:scale-[0.99]"
             >
               <MessageCircle className="h-5 w-5" />
-              <span>Tanya Dulu via WhatsApp Klinik (0811-4433-27)</span>
+              <span>Tanya Dulu via WhatsApp Klinik ({CLINIC_WA_DISPLAY})</span>
             </a>
             <div className="pt-2">
               <button

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/server';
 import { createWITAISOString, getWITAParts } from '@/lib/utils/timezone';
+import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
     // 1. Fetch current appointment & patient info
     const { data: appt, error: fetchErr } = await admin
       .from('appointments')
-      .select('id, patient_id, package_type, slot_start, patients(id, full_name, whatsapp, magic_token)')
+      .select('id, patient_id, package_type, notes, slot_start, patients(id, full_name, whatsapp, magic_token)')
       .eq('id', payload.appointment_id)
       .single();
 
@@ -91,10 +92,19 @@ export async function POST(request: Request) {
       const pinLast4 = patient.whatsapp ? patient.whatsapp.slice(-4) : '';
       const reviewUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/review/${payload.appointment_id}`;
       const patientPwaUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/p/${patient.magic_token}`;
+      const serviceMeta = parseAppointmentServiceMeta({
+        package_type: appt.package_type,
+        notes: appt.notes,
+        slot_start: appt.slot_start,
+      });
+      const sessionNoun =
+        serviceMeta.category === 'HIPNOTERAPI'
+          ? 'sesi Konseling & Hipnoterapi Klinis'
+          : 'sesi terapi totok saraf';
 
-      const postReviewBody = `Terima kasih atas kunjungan terapi Anda hari ini di *Ruang Pulih Makassar*, Bapak/Ibu *${patient.full_name}*.
+      const postReviewBody = `Terima kasih atas kunjungan sesi Anda hari ini di *Ruang Pulih Makassar*, Bapak/Ibu *${patient.full_name}*.
 
-Bagaimana perasaan tubuh Anda pasca sesi terapi totok saraf tadi? Kami sangat menghargai masukan Anda untuk peningkatan pelayanan kami:
+Bagaimana perasaan Anda pasca ${sessionNoun} tadi? Kami sangat menghargai masukan Anda untuk peningkatan pelayanan kami:
 ⭐ Berikan Ulasan Anda: ${reviewUrl}
 
 Pantau terus catatan protokol mandiri dan progres pemulihan Anda di Aplikasi Pasien Ruang Pulih:

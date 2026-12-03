@@ -17,8 +17,34 @@ import {
   hasClinicTrigger,
   extractSourceAttribution,
   detectMedicalEmergency,
+  detectPsychologicalCrisis,
+  detectServiceRoute,
+  detectHumanHandoverTrigger,
+  buildHandoverReplyMessage,
+  buildPractitionerLeadSummaryMessage,
+  getPractitionerWaNumber,
   DEFAULT_TRIGGER_KEYWORDS,
 } from '../src/lib/wa/receptionist-engine.ts';
+import {
+  buildFonnteFreePayload,
+  normalizeFonnteTarget,
+  sanitizeFonnteMessage,
+} from '../src/lib/wa/fonnte.ts';
+import {
+  calculateDaySlots,
+  calculateHipnoterapiDaySlots,
+  calculateAllDaySlots,
+} from '../src/lib/utils/timezone.ts';
+import {
+  buildHMinus1MessageBody,
+  buildHMinus2hMessageBody,
+  buildPreVisitReminderInserts,
+} from '../src/lib/wa/reminders.ts';
+import {
+  encodeServiceNotes,
+  parseAppointmentServiceMeta,
+} from '../src/lib/utils/service-meta.ts';
+import { CLINIC_WA_NUMBER, CLINIC_WA_DISPLAY } from '../src/lib/config/clinic.ts';
 import { normalizeIndonesianPhone } from '../src/lib/utils/phone.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -254,6 +280,299 @@ assert(
 assert(
   migrationSql.includes('MIXED_SAFE') && migrationSql.includes('DEDICATED_CLINIC'),
   'Mode MIXED_SAFE dan DEDICATED_CLINIC terakomodasi di enum check'
+);
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 7: ROUTING DUAL-LAYANAN (PREFIX + INTENT + AMBIGU)
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 7] Routing Dual-Layanan (Totok Saraf vs Hipnoterapi vs Ambigu)\x1b[0m');
+
+assert(
+  detectServiceRoute('[TOTOK-SARAF] Halo mau tanya jadwal pinggang kebas') === 'TOTOK_SARAF',
+  'Prefix [TOTOK-SARAF] di-route ke TOTOK_SARAF'
+);
+assert(
+  detectServiceRoute('[TOTOK-TENSI] Tensi saya 160/100 sering pegal') === 'TOTOK_SARAF',
+  'Prefix [TOTOK-TENSI] di-route ke TOTOK_SARAF'
+);
+assert(
+  detectServiceRoute('Kaki saya kebas kesemutan dan saraf kejepit di pinggang') === 'TOTOK_SARAF',
+  'Keluhan fisik kebas/kesemutan/saraf kejepit di-route ke TOTOK_SARAF'
+);
+
+assert(
+  detectServiceRoute('[HIPNO-LAMBUNG] Asam lambung naik terus kalau lagi stres') === 'HIPNOTERAPI',
+  'Prefix [HIPNO-LAMBUNG] di-route ke HIPNOTERAPI'
+);
+assert(
+  detectServiceRoute('[HIPNO-TIDUR] Susah tidur insomnia sudah 2 bulan') === 'HIPNOTERAPI',
+  'Prefix [HIPNO-TIDUR] di-route ke HIPNOTERAPI'
+);
+assert(
+  detectServiceRoute('[HIPNO] Mau tanya biaya konseling & hipnoterapi klinis') === 'HIPNOTERAPI',
+  'Prefix [HIPNO] di-route ke HIPNOTERAPI'
+);
+assert(
+  detectServiceRoute('Dada berdebar saat cemas overthinking dan anxiety') === 'HIPNOTERAPI',
+  'Keluhan psikologis/psikosomatis cemas/overthinking/anxiety di-route ke HIPNOTERAPI'
+);
+assert(
+  hasClinicTrigger('[HIPNO-TIDUR] Halo', DEFAULT_TRIGGER_KEYWORDS) &&
+    hasClinicTrigger('[TOTOK-SARAF] Halo', DEFAULT_TRIGGER_KEYWORDS) &&
+    hasClinicTrigger('[HIPNO-LAMBUNG] Halo', DEFAULT_TRIGGER_KEYWORDS),
+  'Semua prefix baru [TOTOK-SARAF], [HIPNO-LAMBUNG], [HIPNO-TIDUR] lolos trigger gate MIXED_SAFE'
+);
+
+assert(
+  detectServiceRoute('Assalamu alaikum admin, lambung sering kambuh') === 'AMBIGUOUS',
+  'Keluhan campuran tanpa prefix ("lambung sering kambuh") di-route ke AMBIGUOUS untuk klarifikasi'
+);
+assert(
+  detectServiceRoute('Halo ruang pulih, mau tanya jadwal') === 'AMBIGUOUS',
+  'Sapaan umum tanpa jalur jelas di-route ke AMBIGUOUS'
+);
+assert(
+  detectServiceRoute('Bapak Budi, besok jam 12:30 ya', [
+    { role: 'user', content: '[HIPNO-TIDUR] Mau konseling insomnia' },
+  ]) === 'HIPNOTERAPI',
+  'Follow-up chat tanpa prefix mewarisi konteks sesi HIPNOTERAPI sebelumnya'
+);
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 8: SLOT HIPNOTERAPI 12:30 & 20:30 WITA + ANTI-TABRAKAN
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 8] Slot Jadwal Hipnoterapi (12:30 & 20:30 WITA) & Anti-Tabrakan\x1b[0m');
+
+const totokDay = calculateDaySlots('2026-12-10');
+const hipnoDay = calculateHipnoterapiDaySlots('2026-12-10');
+const allDay = calculateAllDaySlots('2026-12-10');
+
+assert(totokDay.length === 3, 'Totok Saraf tetap tepat 3 slot per hari (10:00, 16:00, 19:00 WITA)');
+assert(hipnoDay.length === 2, 'Hipnoterapi tepat 2 slot per hari (12:30 & 20:30 WITA)');
+assert(
+  hipnoDay[0].slot_start === '2026-12-10T12:30:00+08:00' &&
+    hipnoDay[0].slot_end === '2026-12-10T14:30:00+08:00',
+  'Slot Hipnoterapi Siang tepat 12:30 - 14:30 WITA (Klinik)'
+);
+assert(
+  hipnoDay[1].slot_start === '2026-12-10T20:30:00+08:00' &&
+    hipnoDay[1].slot_end === '2026-12-10T22:00:00+08:00',
+  'Slot Hipnoterapi Malam tepat 20:30 - 22:00 WITA (Klinik/Online)'
+);
+assert(allDay.length === 5, 'Gabungan jadwal harian memiliki 5 slot non-overlapping');
+
+// Verify zero overlap among all 5 daily slots
+let hasCollision = false;
+for (let i = 0; i < allDay.length - 1; i++) {
+  const curEnd = new Date(allDay[i].slot_end).getTime();
+  const nextStart = new Date(allDay[i + 1].slot_start).getTime();
+  if (curEnd > nextStart) hasCollision = true;
+}
+assert(!hasCollision, 'Seluruh 5 slot harian (10:00, 12:30, 16:00, 19:00, 20:30 WITA) 100% bebas tabrakan');
+
+// Service metadata tagging & backward-compatible parsing
+const taggedHipnoNotes = encodeServiceNotes('Insomnia kronis', 'HIPNOTERAPI_LENGKAP', 'ONLINE');
+const parsedHipnoMeta = parseAppointmentServiceMeta({
+  package_type: 'SINGLE_150K',
+  notes: taggedHipnoNotes,
+  slot_start: '2026-12-10T20:30:00+08:00',
+});
+assert(
+  parsedHipnoMeta.serviceKey === 'HIPNOTERAPI_LENGKAP' &&
+    parsedHipnoMeta.category === 'HIPNOTERAPI' &&
+    parsedHipnoMeta.format === 'ONLINE' &&
+    parsedHipnoMeta.priceIdr === 600000,
+  'Metadata layanan Hipnoterapi Lengkap (Rp 600k, Online) tersimpan & terbaca akurat tanpa ubah constraint DB'
+);
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 9: PROTOKOL HUMAN HANDOVER (KRISIS, CURHAT PANJANG, ONLINE/HIGH-TICKET)
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 9] Protokol Human Handover & Ringkasan Lead Praktisi\x1b[0m');
+
+assert(
+  detectPsychologicalCrisis('Saya sudah tidak kuat dan ada pikiran ingin bunuh diri') === true,
+  'Red-flag krisis bunuh diri terdeteksi deterministik'
+);
+assert(
+  detectPsychologicalCrisis('Sering dengar halusinasi bisikan aneh malam hari') === true,
+  'Red-flag halusinasi terdeteksi deterministik'
+);
+assert(
+  detectHumanHandoverTrigger('Saya mengalami serangan panik parah dan panik akut').reason === 'CRISIS',
+  'Trigger handover mengembalikan alasan CRISIS untuk panik akut'
+);
+
+const longTraumaStory =
+  'Saya sudah bertahun-tahun memendam trauma berat sejak masa kecil dan mengalami kekerasan emosional di rumah tangga yang membuat saya sulit percaya orang lain, setiap malam selalu menangis, dada sesak saat mengingat kejadian tersebut, dan saya rasa cerita saya sangat kompleks sehingga butuh pendampingan khusus. '.repeat(
+    2
+  );
+assert(
+  detectHumanHandoverTrigger(longTraumaStory, 'HIPNOTERAPI').reason === 'COMPLEX_CLINICAL',
+  'Curhat trauma panjang memicu handover COMPLEX_CLINICAL'
+);
+
+assert(
+  detectHumanHandoverTrigger('Saya minta bicara langsung dengan praktisi Pak Ahmad saja', 'HIPNOTERAPI')
+    .reason === 'USER_REQUEST',
+  'Permintaan bicara langsung dengan praktisi memicu handover USER_REQUEST'
+);
+
+assert(
+  detectHumanHandoverTrigger(
+    'Saya di Kendari luar Makassar, mau booking online video call dan transfer paket 600rb',
+    'HIPNOTERAPI'
+  ).reason === 'ONLINE_OR_HIGH_TICKET_PAYMENT',
+  'Booking Online luar Makassar + transfer paket Rp 600rb memicu handover ONLINE_OR_HIGH_TICKET_PAYMENT'
+);
+
+const handoverReply = buildHandoverReplyMessage('ONLINE_OR_HIGH_TICKET_PAYMENT');
+assert(
+  handoverReply.includes('Bapak Ahmad Jawahir Zain, CHt'),
+  'Pesan penutup handover menyebut praktisi Bapak Ahmad Jawahir Zain, CHt'
+);
+
+const leadSummaryMsg = buildPractitionerLeadSummaryMessage({
+  patientName: 'Ibu Rina',
+  patientPhone: '6281234567890',
+  serviceRoute: 'HIPNOTERAPI',
+  reason: 'ONLINE_OR_HIGH_TICKET_PAYMENT',
+  complaintSummary: 'Ingin sesi online video call paket 600rb untuk insomnia',
+});
+assert(
+  leadSummaryMsg.includes('Ibu Rina') &&
+    leadSummaryMsg.includes('6281234567890') &&
+    leadSummaryMsg.includes('Hipnoterapi'),
+  'Ringkasan lead handover untuk WA praktisi memuat nama, nomor, dan layanan'
+);
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 10: SANITASI PAYLOAD FONNTE FREE PACKAGE & TEMPLATE REMINDER DUAL-SERVICE
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 10] Sanitasi Fonnte Free Package & Reminder Dual-Service\x1b[0m');
+
+const sanitizedPayload = buildFonnteFreePayload({
+  target: '0819-2977-5939',
+  message: 'Halo *Pasien*,\r\n\r\n\r\nPengingat sesi besok.\u0007 ',
+  delay: '3-7',
+});
+const payloadKeys = Object.keys(sanitizedPayload);
+assert(
+  payloadKeys.length === 2 &&
+    payloadKeys.includes('target') &&
+    payloadKeys.includes('message') &&
+    !('delay' in sanitizedPayload) &&
+    !('countryCode' in sanitizedPayload) &&
+    !('typing' in sanitizedPayload) &&
+    !('schedule' in sanitizedPayload),
+  'Payload Fonnte paket Free hanya mengirim field wajib target & message (0 parameter berbayar)'
+);
+assert(
+  sanitizedPayload.target === '6281929775939',
+  'Target nomor dinormalisasi bersih ke format 6281929775939'
+);
+assert(
+  !sanitizedPayload.message.includes('\u0007') && !sanitizedPayload.message.includes('\r'),
+  'Kontrol karakter dan CR dibersihkan dari teks pesan'
+);
+assert(
+  normalizeFonnteTarget('+62 812-3456-7890') === '6281234567890' &&
+    sanitizeFonnteMessage('  Tes \n\n\n Halo  ') === 'Tes \n\n Halo',
+  'Helper normalizeFonnteTarget & sanitizeFonnteMessage bekerja presisi'
+);
+
+// Dual-service H-1 and H-2h reminder texts
+const hipnoH1 = buildHMinus1MessageBody({
+  fullName: 'Ibu Sari',
+  formattedTime: '12:30 WITA',
+  serviceCategory: 'HIPNOTERAPI',
+  sessionFormat: 'OFFLINE',
+});
+const hipnoH2Online = buildHMinus2hMessageBody({
+  fullName: 'Bapak Andi',
+  formattedTime: '20:30 WITA',
+  serviceCategory: 'HIPNOTERAPI',
+  sessionFormat: 'ONLINE',
+});
+const totokH1 = buildHMinus1MessageBody({
+  fullName: 'Bapak Hasan',
+  formattedTime: '10:00 WITA',
+  serviceCategory: 'TOTOK_SARAF',
+  sessionFormat: 'OFFLINE',
+});
+
+assert(
+  hipnoH1.includes('Hipnoterapi') &&
+    !hipnoH1.toLowerCase().includes('totok saraf') &&
+    !hipnoH1.includes('http'),
+  'Reminder H-1 Hipnoterapi tidak bertuliskan Totok Saraf dan bebas URL'
+);
+assert(
+  hipnoH2Online.includes('Online') &&
+    !hipnoH2Online.toLowerCase().includes('totok saraf') &&
+    !hipnoH2Online.includes('Hati-hati di jalan') &&
+    !hipnoH2Online.includes('http'),
+  'Reminder H-2H Hipnoterapi Online tepat untuk Video Call dan bebas URL'
+);
+assert(
+  totokH1.includes('Totok Saraf') && !totokH1.includes('http'),
+  'Reminder H-1 Totok Saraf tepat dan bebas URL'
+);
+
+const hipnoReminderRows = buildPreVisitReminderInserts({
+  appointmentId: 'appt-hipno-1',
+  patientId: 'patient-hipno-1',
+  fullName: 'Ibu Sari',
+  slotStart: '2026-12-10T12:30:00+08:00',
+  nowMs: new Date('2026-12-08T10:00:00+08:00').getTime(),
+  serviceCategory: 'HIPNOTERAPI',
+  sessionFormat: 'OFFLINE',
+  hasBookingTicket: true,
+});
+assert(
+  hipnoReminderRows.length === 2 &&
+    hipnoReminderRows.some((r) => r.trigger_type === 'H_MINUS_1' && r.message_body.includes('Hipnoterapi')) &&
+    hipnoReminderRows.some((r) => r.trigger_type === 'H_MINUS_2H' && r.message_body.includes('Hipnoterapi')),
+  'Auto-enqueue H_MINUS_1 & H_MINUS_2H berjalan otomatis dengan teks Hipnoterapi untuk slot 12:30 WITA'
+);
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 11: PEMISAHAN NOMOR BOT (081929775939) VS PRAKTISI (0811443327) & KEPATUHAN HIPNOTERAPI
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 11] Pemisahan Nomor Bot Klinik vs Praktisi & Kepatuhan Hipnoterapi\x1b[0m');
+
+assert(
+  CLINIC_WA_NUMBER === '6281929775939' && CLINIC_WA_DISPLAY === '0819-2977-5939',
+  'Default nomor publik bot klinik adalah 6281929775939 (0819-2977-5939)'
+);
+assert(
+  getPractitionerWaNumber() === '62811443327',
+  'Default nomor internal praktisi handover adalah 62811443327'
+);
+
+const publicWaFiles = [
+  'src/app/page.tsx',
+  'src/app/p/[magic_token]/page.tsx',
+  'src/components/funnel/StickyMobileActionBar.tsx',
+  'src/components/funnel/TriageResult.tsx',
+  'src/components/funnel/SlotBookingForm.tsx',
+];
+for (const rel of publicWaFiles) {
+  const content = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+  assert(
+    !content.includes('811443327') && !content.includes('0811-4433-27'),
+    `Tidak ada nomor pribadi praktisi (0811443327) hardcoded di ${rel}`
+  );
+}
+
+assert(
+  engineSource.includes('100% sadar penuh') &&
+    engineSource.includes('300.000') &&
+    engineSource.includes('600.000') &&
+    engineSource.includes('1.500.000') &&
+    engineSource.includes('12:30') &&
+    engineSource.includes('20:30'),
+  'Engine AI Resepsionis memuat edukasi sadar penuh, 3 tarif Hipnoterapi (300rb/600rb/1.5jt), dan slot 12:30/20:30'
 );
 
 // -----------------------------------------------------------------------------

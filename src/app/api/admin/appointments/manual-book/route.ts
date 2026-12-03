@@ -10,6 +10,14 @@ import {
   createWITAISOString,
 } from '@/lib/utils/timezone';
 import {
+  encodeServiceNotes,
+  inferSlotDurationMinutes,
+  SERVICE_PACKAGE_CATALOG,
+  toDbPackageType,
+  type ServicePackageKey,
+  type SessionFormat,
+} from '@/lib/utils/service-meta';
+import {
   buildPreVisitReminderInserts,
   type WAQueueInsertRow,
 } from '@/lib/wa/reminders';
@@ -23,7 +31,14 @@ const ManualBookSchema = z.object({
   age: z.coerce.number().min(1, 'Usia minimal 1 tahun').max(120, 'Usia maksimal 120 tahun').optional().nullable(),
   address: z.string().optional().nullable(),
   complaint_summary: z.string().optional().nullable(),
-  package_type: z.enum(['SINGLE_150K', 'PACKAGE_3X_400K']),
+  package_type: z.enum([
+    'SINGLE_150K',
+    'PACKAGE_3X_400K',
+    'HIPNOTERAPI_KONSULTASI',
+    'HIPNOTERAPI_LENGKAP',
+    'HIPNOTERAPI_PAKET_3',
+  ]),
+  session_format: z.enum(['OFFLINE', 'ONLINE']).optional().default('OFFLINE'),
   slot_start: z.string().min(10, 'Waktu slot tidak valid'),
   send_wa_notification: z.boolean().optional().default(true),
 });
@@ -38,7 +53,7 @@ export async function POST(request: Request) {
     if (!phoneResult.isValid) {
       return NextResponse.json(
         {
-          error: 'Nomor WhatsApp tidak valid. Gunakan format nomor handphone Indonesia (contoh: 0811443327).',
+          error: 'Nomor WhatsApp tidak valid. Gunakan format nomor handphone Indonesia (contoh: 081234567890).',
           code: 'INVALID_PHONE_NUMBER',
         },
         { status: 400 }
@@ -48,7 +63,7 @@ export async function POST(request: Request) {
     const normalizedPhone = phoneResult.normalized;
     const pinLast4 = phoneResult.pin_last4;
 
-    // 2. Validate & calculate slot_end (+60 minutes in WITA)
+    // 2. Validate & calculate slot_end in WITA
     const slotStartDate = new Date(payload.slot_start);
     if (isNaN(slotStartDate.getTime())) {
       return NextResponse.json(
@@ -57,7 +72,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const slotEndDate = new Date(slotStartDate.getTime() + 60 * 60 * 1000);
+    const serviceKey = payload.package_type as ServicePackageKey;
+    const serviceDef = SERVICE_PACKAGE_CATALOG[serviceKey];
+    const sessionFormat: SessionFormat =
+      serviceDef.category === 'HIPNOTERAPI' ? payload.session_format : 'OFFLINE';
+    const durationMinutes = inferSlotDurationMinutes(slotStartDate, serviceKey);
+
+    const slotEndDate = new Date(slotStartDate.getTime() + durationMinutes * 60 * 1000);
     const slotEndParts = getWITAParts(slotEndDate);
     const slotEndIso = createWITAISOString(
       slotEndParts.year,
@@ -75,7 +96,6 @@ export async function POST(request: Request) {
     let magicToken: string;
 
     if (payload.patient_id) {
-      // Direct lookup by ID
       const { data: existingById, error: fetchErr } = await admin
         .from('patients')
         .select('id, magic_token, whatsapp')
@@ -92,7 +112,6 @@ export async function POST(request: Request) {
       patientId = existingById.id;
       magicToken = existingById.magic_token;
 
-      // Update patient profile if changed
       await admin
         .from('patients')
         .update({
@@ -103,7 +122,6 @@ export async function POST(request: Request) {
         })
         .eq('id', patientId);
     } else {
-      // Lookup by WhatsApp number
       const { data: existingByPhone } = await admin
         .from('patients')
         .select('id, magic_token')
@@ -124,7 +142,6 @@ export async function POST(request: Request) {
           })
           .eq('id', patientId);
       } else {
-        // Create new patient
         magicToken = `rp-${crypto.randomBytes(8).toString('hex')}`;
         const { data: newPatient, error: createErr } = await admin
           .from('patients')
@@ -151,7 +168,13 @@ export async function POST(request: Request) {
       }
     }
 
-    // 4. Insert Appointment with status 'CONFIRMED'
+    // 4. Insert Appointment with DB-safe package_type & tagged notes
+    const taggedNotes = encodeServiceNotes(
+      payload.complaint_summary || null,
+      serviceKey,
+      sessionFormat
+    );
+
     const { data: appointment, error: apptError } = await admin
       .from('appointments')
       .insert({
@@ -159,10 +182,10 @@ export async function POST(request: Request) {
         lead_id: null,
         slot_start: payload.slot_start,
         slot_end: slotEndIso,
-        package_type: payload.package_type,
+        package_type: toDbPackageType(serviceKey),
         status: 'CONFIRMED',
         amount_paid_idr: 0,
-        notes: payload.complaint_summary || null,
+        notes: taggedNotes,
         utm_source: 'Manual WA',
         utm_campaign: 'admin_panel',
       })
@@ -195,7 +218,7 @@ export async function POST(request: Request) {
     const nowMs = Date.now();
     const formattedDateTime = formatWITADateTime(slotStartDate);
 
-    // 5. Always auto-enqueue H_MINUS_1 & H_MINUS_2H reminders; optionally enqueue & instant-send BOOKING ticket
+    // 5. Auto-enqueue H_MINUS_1 & H_MINUS_2H reminders; optionally enqueue & instant-send BOOKING ticket
     let waQueued = false;
     let waSentInstant = false;
 
@@ -209,12 +232,30 @@ export async function POST(request: Request) {
     let bookingMessageBody = '';
 
     if (payload.send_wa_notification) {
-      bookingMessageBody = `Halo *${payload.full_name}*, jadwal terapi Anda di *Ruang Pulih Makassar* telah terkonfirmasi oleh praktisi:
+      if (serviceDef.category === 'HIPNOTERAPI') {
+        bookingMessageBody = `Halo *${payload.full_name}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi oleh praktisi:
+
+📅 *Jadwal Sesi:* ${formattedDateTime}
+📍 *Format:* ${sessionFormat === 'ONLINE' ? 'Online via Video Call' : `Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (${gmapsUrl})`}
+🏷️ *Pilihan Layanan:* ${serviceDef.label} (Rp ${serviceDef.priceIdr.toLocaleString('id-ID')})
+
+💡 *Catatan Sebelum Sesi:*
+- Hipnoterapi Klinis dilakukan dalam kondisi *100% sadar penuh, nyaman, dan terkendali*.
+- Hindari konsumsi kafein berlebih 2 jam sebelum sesi.
+${sessionFormat === 'ONLINE' ? '- Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : '- Mohon hadir 10 menit lebih awal.'}
+
+📝 *Kuesioner Awal (Opsional tapi Dianjurkan):*
+🔗 ${intakeUrl}
+*(PIN masuk: **${pinLast4}**)*
+
+Sampai jumpa di sesi Anda!`;
+      } else {
+        bookingMessageBody = `Halo *${payload.full_name}*, jadwal terapi Anda di *Ruang Pulih Makassar* telah terkonfirmasi oleh praktisi:
 
 📅 *Jadwal Terapi:* ${formattedDateTime}
 📍 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar
 🗺️ *Google Maps:* ${gmapsUrl}
-🏷️ *Pilihan Paket:* ${payload.package_type === 'SINGLE_150K' ? 'Sesi Awal 60 Menit (Rp 150.000)' : 'Paket Pemulihan 3 Sesi (Rp 400.000)'}
+🏷️ *Pilihan Paket:* ${serviceDef.key === 'SINGLE_150K' ? 'Sesi Awal 60 Menit (Rp 150.000)' : 'Paket Pemulihan 3 Sesi (Rp 400.000)'}
 
 💡 *Tips Persiapan:*
 - Kenakan pakaian longgar/nyaman (kaos & celana training).
@@ -222,11 +263,12 @@ export async function POST(request: Request) {
 - Mohon hadir 10 menit lebih awal.
 
 📝 *Pra-Pemeriksaan Awal (Opsional tapi Sangat Dianjurkan):*
-Agar terapis kami dapat mempelajari perkembangan kondisi Anda sebelum tiba, silakan isi formulir singkat & foto obat/hasil lab di sini:
+Agar terapis kami dapat mempelajari perkembangan kondisi Anda sebelum tiba, silakan isi formulir singkat & foto obat/hasil lab Anda di sini:
 🔗 ${intakeUrl}
 *(Gunakan 4 digit terakhir nomor WhatsApp Anda: **${pinLast4}** sebagai PIN masuk)*
 
 Sampai jumpa di Ruang Pulih Makassar!`;
+      }
 
       waQueueInserts.push({
         appointment_id: appointmentId,
@@ -244,6 +286,10 @@ Sampai jumpa di Ruang Pulih Makassar!`;
       patientId,
       fullName: payload.full_name,
       slotStart: payload.slot_start,
+      serviceCategory: serviceDef.category,
+      sessionFormat,
+      packageType: toDbPackageType(serviceKey),
+      notes: taggedNotes,
       nowMs,
       gmapsUrl,
       hasBookingTicket: payload.send_wa_notification,
@@ -259,14 +305,12 @@ Sampai jumpa di Ruang Pulih Makassar!`;
       if (!waQueueError) {
         waQueued = true;
 
-        // Instant send via Fonnte only when send_wa_notification is true
         const bookingQueueItem = (insertedQueue || []).find((q) => q.trigger_type === 'BOOKING');
         if (payload.send_wa_notification && bookingQueueItem && process.env.FONNTE_TOKEN) {
           try {
             const fonnteRes = await sendWhatsAppViaFonnte({
               target: normalizedPhone,
               message: bookingMessageBody,
-              delay: '2-5',
               timeoutMs: 4000,
             });
             if (fonnteRes.success) {

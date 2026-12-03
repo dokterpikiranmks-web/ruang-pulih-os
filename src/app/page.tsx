@@ -10,6 +10,10 @@ import type { TriageInput } from '@/lib/triage/rules';
 import { Shield, MapPin, Phone, Clock, Activity, CheckCircle, ChevronRight, HelpCircle, MessageCircle, HeartHandshake, Sparkles, AlertTriangle } from 'lucide-react';
 import { captureAndStoreUTM, getStoredUTM, type UTMParams } from '@/lib/utils/utm';
 import { trackPixelEvent } from '@/lib/utils/meta-pixel';
+import {
+  buildClinicWaUrl,
+  CLINIC_WA_DISPLAY,
+} from '@/lib/config/clinic';
 
 type FunnelStep = 'FAST_TRACK' | 'FULL_QUIZ' | 'ANALYSIS' | 'BOOKING' | 'SUCCESS';
 
@@ -205,7 +209,7 @@ export default function Home() {
               Jl. Batua Raya 10B No. 9
             </span>
             <a
-              href="https://wa.me/62811443327"
+              href={buildClinicWaUrl()}
               onClick={(e) => {
                 e.preventDefault();
                 trackPixelEvent(
@@ -216,12 +220,12 @@ export default function Home() {
                 const utm = getStoredUTM();
                 const refCode = utm.utm_content || utm.utm_campaign || utm.utm_source || 'web_direct';
                 const msg = `Halo Admin Ruang Pulih, saya melihat info dari Website Ruang Pulih Makassar dan ingin tanya/daftar sesi Totok Saraf.\n\n[Sumber: Website | Ref: ${refCode}]`;
-                window.open(`https://wa.me/62811443327?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+                window.open(buildClinicWaUrl(msg), '_blank', 'noopener,noreferrer');
               }}
               className="flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-white font-bold text-xs sm:text-sm shadow-sm hover:bg-emerald-700 active:scale-95 transition"
             >
               <MessageCircle className="h-4 w-4 fill-current shrink-0" />
-              <span className="hidden sm:inline">Chat WA Admin • 0811-4433-27</span>
+              <span className="hidden sm:inline">Chat WA Admin • {CLINIC_WA_DISPLAY}</span>
               <span className="sm:hidden">Chat WA Admin</span>
             </a>
           </div>
@@ -519,7 +523,7 @@ export default function Home() {
             Ruang Pulih Makassar • Totok Saraf & Terapi Holistik Fungsional
           </p>
           <p>
-            Jl. Batua Raya 10B No. 9, Makassar, Sulawesi Selatan (WITA / UTC+8) • WhatsApp: 0811-4433-27
+            Jl. Batua Raya 10B No. 9, Makassar, Sulawesi Selatan (WITA / UTC+8) • WhatsApp: {CLINIC_WA_DISPLAY}
           </p>
           <p className="text-[11px] leading-relaxed text-gray-400 pt-2 border-t border-gray-100">
             *Disclaimer Layanan: Ruang Pulih Makassar menyediakan terapi komplementer holistik dan totok saraf integratif sebagai ikhtiar pendukung pemulihan tubuh. Layanan ini bukan pengganti penanganan medis gawat darurat dan tidak menganjurkan penghentian obat resep medis secara mendadak tanpa konsultasi dengan tenaga medis yang merawat. Hasil dan durasi pemulihan dapat bervariasi pada setiap individu sesuai kondisi biologis tubuh.
