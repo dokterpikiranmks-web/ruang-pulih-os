@@ -12,8 +12,11 @@ import {
   FileText,
   AlertTriangle,
   RotateCcw,
+  User,
+  Phone,
 } from 'lucide-react';
-import { formatWITADateTime } from '@/lib/utils/timezone';
+import { formatWITADateTime, getWITAParts } from '@/lib/utils/timezone';
+import { normalizeIndonesianPhone } from '@/lib/utils/phone';
 import {
   parseAppointmentServiceMeta,
   SERVICE_PACKAGE_CATALOG,
@@ -60,6 +63,8 @@ export default function EditAppointmentModal({
   onClose,
   onSuccess,
 }: EditAppointmentModalProps) {
+  const [patientName, setPatientName] = useState<string>('');
+  const [patientPhone, setPatientPhone] = useState<string>('');
   const [status, setStatus] = useState<AppointmentEditData['status']>('CONFIRMED');
   const [packageType, setPackageType] = useState<ServicePackageKey>('SINGLE_150K');
   const [sessionFormat, setSessionFormat] = useState<SessionFormat>('OFFLINE');
@@ -84,22 +89,27 @@ export default function EditAppointmentModal({
         notes: appointment.notes,
         slot_start: appointment.slot_start,
       });
-      setStatus(appointment.status);
+      const isFallbackCancelled =
+        appointment.status === 'RESCHEDULED' &&
+        Boolean(appointment.notes?.includes('[DIBATALKAN]'));
+      setPatientName(appointment.patients?.full_name || '');
+      setPatientPhone(appointment.patients?.whatsapp || '');
+      setStatus(isFallbackCancelled ? 'CANCELLED' : appointment.status);
       setPackageType(meta.serviceKey);
       setSessionFormat(meta.format);
       setAmountPaid(appointment.amount_paid_idr || 0);
-      setNotes(meta.cleanNotes);
+      setNotes(meta.cleanNotes.replace(/\[DIBATALKAN\]\s*/gi, '').trim());
 
       setIsRescheduling(false);
       setSelectedSlotStart(null);
       setNotifyWa(false);
       setErrorMsg(null);
 
-      // Default date to current appointment date
-      const apptDate = new Date(appointment.slot_start);
-      const year = apptDate.getFullYear();
-      const month = String(apptDate.getMonth() + 1).padStart(2, '0');
-      const day = String(apptDate.getDate()).padStart(2, '0');
+      // Default date to current appointment date in WITA
+      const witaParts = getWITAParts(appointment.slot_start);
+      const year = witaParts.year;
+      const month = String(witaParts.month).padStart(2, '0');
+      const day = String(witaParts.day).padStart(2, '0');
       setSelectedDate(`${year}-${month}-${day}`);
     }
   }, [appointment, isOpen]);
@@ -129,9 +139,33 @@ export default function EditAppointmentModal({
 
   if (!isOpen || !appointment) return null;
 
+  // Real-time phone normalization & 10-14 digit check
+  const phoneEval = normalizeIndonesianPhone(patientPhone);
+  const phoneDigits = phoneEval.normalized.length;
+  const isPhoneLengthValid = phoneEval.isValid && phoneDigits >= 10 && phoneDigits <= 14;
+  const phoneWarning =
+    patientPhone.trim().length > 0 && !isPhoneLengthValid
+      ? phoneDigits > 14
+        ? `Kelebihan digit! Nomor setelah normalisasi (${phoneEval.normalized}) berjumlah ${phoneDigits} digit (maksimal 14 digit). Periksa kemungkinan salah ketik.`
+        : `Nomor WA belum valid atau kurang digit (${phoneDigits} digit; wajib 10–14 digit format 08.../628...).`
+      : null;
+
+  const isNameInvalid = patientName.trim().length < 2;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+
+    if (isNameInvalid) {
+      setErrorMsg('Nama lengkap pasien wajib diisi (minimal 2 karakter).');
+      return;
+    }
+
+    if (!isPhoneLengthValid) {
+      setErrorMsg(phoneWarning || 'Nomor WhatsApp pasien tidak valid (wajib 10–14 digit).');
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -143,15 +177,32 @@ export default function EditAppointmentModal({
         amount_paid_idr?: number;
         slot_start?: string;
         notify_patient_wa?: boolean;
+        patient_name?: string;
+        patient_phone?: string;
       } = {
         status,
         package_type: packageType,
-        session_format: SERVICE_PACKAGE_CATALOG[packageType].category === 'HIPNOTERAPI' ? sessionFormat : 'OFFLINE',
+        session_format:
+          SERVICE_PACKAGE_CATALOG[packageType].category === 'HIPNOTERAPI'
+            ? sessionFormat
+            : 'OFFLINE',
         complaint_summary: notes,
         amount_paid_idr: amountPaid,
       };
 
-      if (isRescheduling && selectedSlotStart) {
+      const trimmedName = patientName.trim();
+      if (trimmedName !== (appointment.patients?.full_name || '').trim()) {
+        payload.patient_name = trimmedName;
+      }
+      if (phoneEval.normalized !== (appointment.patients?.whatsapp || '').trim()) {
+        payload.patient_phone = phoneEval.normalized;
+      }
+
+      if (
+        isRescheduling &&
+        selectedSlotStart &&
+        new Date(selectedSlotStart).getTime() !== new Date(appointment.slot_start).getTime()
+      ) {
         payload.slot_start = selectedSlotStart;
         payload.notify_patient_wa = notifyWa;
       }
@@ -165,7 +216,10 @@ export default function EditAppointmentModal({
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.error || 'Gagal memperbarui reservasi jadwal.');
+        const detailedError = data.details
+          ? `${data.error || 'Gagal memperbarui reservasi jadwal.'} (${data.details})`
+          : data.error || 'Gagal memperbarui reservasi jadwal.';
+        throw new Error(detailedError);
       }
 
       onSuccess();
@@ -177,15 +231,44 @@ export default function EditAppointmentModal({
     }
   };
 
-  const handleCancelAppointment = () => {
+  const handleCancelAppointment = async () => {
     if (
-      window.confirm(
-        'Yakin ingin membatalkan jadwal pasien ini? Slot waktu akan langsung dibuka kembali untuk pasien lain.'
+      !window.confirm(
+        'Yakin ingin membatalkan jadwal pasien ini? Slot waktu akan langsung dibuka kembali untuk pasien lain dan antrean reminder WA akan dibatalkan.'
       )
     ) {
-      setStatus('CANCELLED');
+      return;
+    }
+
+    setErrorMsg(null);
+    setStatus('CANCELLED');
+    setIsSubmitting(true);
+
+    try {
+      const res = await fetch(`/api/admin/appointments/${appointment.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'CANCELLED' }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        const detailedError = data.details
+          ? `${data.error || 'Gagal membatalkan jadwal.'} (${data.details})`
+          : data.error || 'Gagal membatalkan jadwal.';
+        throw new Error(detailedError);
+      }
+
+      onSuccess();
+      onClose();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setIsSubmitting(false);
     }
   };
+
+  const currentApptStartMs = new Date(appointment.slot_start).getTime();
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs overflow-y-auto">
@@ -201,7 +284,7 @@ export default function EditAppointmentModal({
                 Edit / Reschedule Jadwal
               </h2>
               <p className="text-[11px] text-klinik-muted">
-                Pindah sesi jam, ubah paket, atau batalkan jadwal reservasi
+                Edit data pasien, pindah sesi jam, ubah paket, atau batalkan reservasi
               </p>
             </div>
           </div>
@@ -223,26 +306,70 @@ export default function EditAppointmentModal({
             </div>
           )}
 
-          {/* Patient Card Info */}
-          <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 space-y-1.5 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-gray-900 text-sm">
-                {appointment.patients?.full_name || 'Pasien Anonim'}
-              </span>
-              <span className="font-mono text-gray-600 bg-white px-2 py-0.5 rounded-md border border-gray-200">
-                {appointment.patients?.whatsapp || '-'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 text-gray-600">
-              <Clock className="h-3.5 w-3.5 text-klinik-primary" />
-              <span>
-                Jadwal Saat Ini:{' '}
-                <strong>{formatWITADateTime(appointment.slot_start)}</strong>
-              </span>
-            </div>
-          </div>
-
           <form id="edit-appointment-form" onSubmit={handleSubmit} className="space-y-4">
+            {/* Editable Patient Card Info */}
+            <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                    Nama Pasien <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <User className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-gray-400" />
+                    <input
+                      type="text"
+                      required
+                      value={patientName}
+                      onChange={(e) => setPatientName(e.target.value)}
+                      placeholder="Nama lengkap pasien"
+                      className="w-full rounded-lg border border-gray-300 bg-white py-1.5 pl-8 pr-2.5 text-xs font-semibold text-gray-900 focus:border-klinik-primary focus:outline-hidden focus:ring-1 focus:ring-klinik-primary"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                    Nomor WhatsApp <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <Phone className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-gray-400" />
+                    <input
+                      type="tel"
+                      required
+                      value={patientPhone}
+                      onChange={(e) => setPatientPhone(e.target.value)}
+                      placeholder="08xxxxxxxxxx atau 628xxxxxxxxxx"
+                      className={`w-full rounded-lg border bg-white py-1.5 pl-8 pr-2.5 text-xs font-mono font-semibold focus:outline-hidden focus:ring-1 ${
+                        phoneWarning
+                          ? 'border-red-400 text-red-800 focus:border-red-500 focus:ring-red-500'
+                          : 'border-gray-300 text-gray-900 focus:border-klinik-primary focus:ring-klinik-primary'
+                      }`}
+                    />
+                  </div>
+                  {phoneEval.isValid && !phoneWarning && (
+                    <p className="mt-1 text-[10px] text-emerald-700 font-mono">
+                      ✓ Format tersimpan: {phoneEval.normalized} ({phoneDigits} digit)
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {phoneWarning && (
+                <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2 text-[11px] text-red-800">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-600 mt-0.5" />
+                  <span>{phoneWarning}</span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 text-gray-600 pt-1 border-t border-gray-200/70">
+                <Clock className="h-3.5 w-3.5 text-klinik-primary" />
+                <span>
+                  Jadwal Saat Ini:{' '}
+                  <strong>{formatWITADateTime(appointment.slot_start)}</strong>
+                </span>
+              </div>
+            </div>
+
             {/* Status Selection */}
             <div>
               <label className="block text-xs font-bold text-gray-700 mb-1.5">
@@ -416,7 +543,7 @@ export default function EditAppointmentModal({
                   {isLoadingSlots ? (
                     <div className="py-4 text-center text-xs text-gray-400 flex items-center justify-center gap-2">
                       <Loader2 className="h-4 w-4 animate-spin text-klinik-primary" />
-                      <span>Memeriksa 3 sesi praktek...</span>
+                      <span>Memeriksa sesi praktek...</span>
                     </div>
                   ) : slots.length === 0 ? (
                     <div className="py-3 text-center text-xs text-gray-400">
@@ -425,7 +552,7 @@ export default function EditAppointmentModal({
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       {slots.map((s) => {
-                        const isCurrentSlot = s.slot_start === appointment.slot_start;
+                        const isCurrentSlot = new Date(s.slot_start).getTime() === currentApptStartMs;
                         const isSelected = selectedSlotStart === s.slot_start;
                         const isDisabled = !s.available && !isCurrentSlot;
 
@@ -469,7 +596,7 @@ export default function EditAppointmentModal({
                   )}
 
                   {/* Notify Patient Checkbox */}
-                  {selectedSlotStart && selectedSlotStart !== appointment.slot_start && (
+                  {selectedSlotStart && new Date(selectedSlotStart).getTime() !== currentApptStartMs && (
                     <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-2.5">
                       <label className="flex items-start gap-2 cursor-pointer">
                         <input
@@ -484,7 +611,7 @@ export default function EditAppointmentModal({
                             Kirim notifikasi perubahan jadwal ke WA pasien
                           </span>
                           <p className="text-[11px] text-blue-800 mt-0.5">
-                            Kirimkan konfirmasi jadwal baru otomatis ke {appointment.patients?.whatsapp}.
+                            Kirimkan konfirmasi jadwal baru otomatis ke {phoneEval.isValid ? phoneEval.normalized : patientPhone}.
                           </p>
                         </div>
                       </label>
@@ -538,7 +665,7 @@ export default function EditAppointmentModal({
             <button
               type="submit"
               form="edit-appointment-form"
-              disabled={isSubmitting}
+              disabled={isSubmitting || Boolean(phoneWarning) || isNameInvalid}
               className="inline-flex items-center gap-1.5 rounded-xl bg-klinik-primary px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-klinik-primaryLight transition disabled:opacity-50"
             >
               {isSubmitting ? (

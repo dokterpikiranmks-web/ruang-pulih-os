@@ -382,8 +382,13 @@ export default function AdminDashboardPage() {
   };
 
   // Filtered list
+  const isEffectiveCancelled = (a: AppointmentRecord) =>
+    a.status === 'CANCELLED' ||
+    (a.status === 'RESCHEDULED' && Boolean(a.notes?.includes('[DIBATALKAN]')));
+
   const filteredAppointments = appointments.filter((a) => {
     if (filterStatus === 'ALL') return true;
+    if (filterStatus === 'CANCELLED') return isEffectiveCancelled(a);
     return a.status === filterStatus;
   });
 
@@ -813,12 +818,12 @@ export default function AdminDashboardPage() {
                                 ? 'bg-blue-100 text-blue-800'
                                 : appt.status === 'NO_SHOW'
                                 ? 'bg-red-100 text-red-800'
-                                : appt.status === 'CANCELLED'
+                                : isEffectiveCancelled(appt)
                                 ? 'bg-gray-100 text-gray-600 line-through'
                                 : 'bg-amber-100 text-amber-800'
                             }`}
                           >
-                            {appt.status}
+                            {isEffectiveCancelled(appt) ? 'CANCELLED' : appt.status}
                           </span>
                         </td>
 
@@ -834,7 +839,7 @@ export default function AdminDashboardPage() {
 
                         <td className="py-3 px-3 text-right whitespace-nowrap space-x-1.5">
                           {/* Resend Digital Ticket via Bot */}
-                          {appt.status !== 'CANCELLED' && appt.patients?.whatsapp && (
+                          {!isEffectiveCancelled(appt) && appt.patients?.whatsapp && (
                             <button
                               type="button"
                               disabled={resendingApptId === appt.id}
@@ -863,7 +868,7 @@ export default function AdminDashboardPage() {
                           </button>
 
                           {/* Complete Button */}
-                          {!isCompleted && !isNoShow && (
+                          {!isCompleted && !isNoShow && !isEffectiveCancelled(appt) && (
                             <>
                               <button
                                 type="button"

@@ -44,6 +44,10 @@ import {
 } from '../src/lib/wa/reminders.ts';
 import { deliverBookingTicketWithFallback } from '../src/lib/wa/ticket-delivery.ts';
 import {
+  applyAppointmentPatch,
+  validateNormalizedWaPhone,
+} from '../src/lib/appointments/admin-edit.ts';
+import {
   encodeServiceNotes,
   parseAppointmentServiceMeta,
 } from '../src/lib/utils/service-meta.ts';
@@ -778,6 +782,261 @@ if (prevToken !== undefined) {
 assert(
   buildManualWaUrl('0852-9988-7766', 'Halo Tiket') === 'https://wa.me/6285299887766?text=Halo%20Tiket',
   'buildManualWaUrl memformat nomor 628... dan URL encoding pesan dengan benar'
+);
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 13: EDIT/CANCEL APPOINTMENT, FALLBACK 23514 & SINKRONISASI WA_QUEUE
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 13] Edit/Cancel Jadwal, Anti-Bentrok Diri Sendiri & Sync WA Queue\x1b[0m');
+
+// 1. Validasi nomor WA 10-14 digit (tolak kelebihan digit 15+)
+assert(
+  validateNormalizedWaPhone('085212345678').valid === true &&
+    validateNormalizedWaPhone('085212345678').normalized === '6285212345678',
+  'Validasi menerima nomor WA normal 13 digit (6285212345678)'
+);
+assert(
+  validateNormalizedWaPhone('085212345678901').valid === false,
+  'Validasi menolak nomor WA salah ketik kelebihan digit (>14 digit setelah 628...)'
+);
+
+// Helper mock admin DB untuk menguji applyAppointmentPatch end-to-end
+function createMockAppointmentAdmin({ simulate23514OnCancelled = false } = {}) {
+  const patients = [
+    {
+      id: 'pat-1',
+      full_name: 'Akmaluddin',
+      whatsapp: '6285299887766',
+      magic_token: 'rp-akmal1',
+      pin_last4: '7766',
+    },
+    {
+      id: 'pat-2',
+      full_name: 'Pasien Existing',
+      whatsapp: '6281344556677',
+      magic_token: 'rp-other2',
+      pin_last4: '6677',
+    },
+  ];
+
+  const appointments = [
+    {
+      id: 'appt-akmal',
+      patient_id: 'pat-1',
+      lead_id: null,
+      slot_start: '2026-12-04T08:00:00+00:00', // 16:00 WITA
+      slot_end: '2026-12-04T09:00:00+00:00',
+      package_type: 'SINGLE_150K',
+      status: 'CONFIRMED',
+      amount_paid_idr: 0,
+      notes: '[LAYANAN:SINGLE_150K|FORMAT:OFFLINE|TARIF:150000] pinggang kaku',
+    },
+  ];
+
+  const waQueue = [
+    {
+      id: 'q-h1',
+      appointment_id: 'appt-akmal',
+      patient_id: 'pat-1',
+      trigger_type: 'H_MINUS_1',
+      status: 'PENDING',
+      message_body: 'Halo *Akmaluddin*, pengingat jadwal Totok Saraf besok pukul 16:00 WITA.',
+      last_error: null,
+    },
+    {
+      id: 'q-h2',
+      appointment_id: 'appt-akmal',
+      patient_id: 'pat-1',
+      trigger_type: 'H_MINUS_2H',
+      status: 'PENDING',
+      message_body: 'Halo *Akmaluddin*, sesi Anda 2 jam lagi.',
+      last_error: null,
+    },
+  ];
+
+  const createQuery = (table) => {
+    const state = {
+      action: 'select',
+      payload: null,
+      filters: [],
+      inFilters: [],
+    };
+
+    const getTableRows = () => {
+      if (table === 'patients') return patients;
+      if (table === 'appointments') return appointments;
+      if (table === 'wa_queue') return waQueue;
+      return [];
+    };
+
+    const matches = (row) => {
+      for (const [col, val] of state.filters) {
+        if (row[col] !== val) return false;
+      }
+      for (const [col, arr] of state.inFilters) {
+        if (!arr.includes(row[col])) return false;
+      }
+      return true;
+    };
+
+    const execute = () => {
+      const list = getTableRows();
+      if (state.action === 'select') {
+        const matched = list.filter(matches).map((row) => {
+          if (table === 'appointments') {
+            const p = patients.find((pat) => pat.id === row.patient_id);
+            return { ...row, patients: p ? { ...p } : null };
+          }
+          return { ...row };
+        });
+        return { data: matched, error: null };
+      }
+
+      if (state.action === 'update') {
+        if (
+          table === 'appointments' &&
+          simulate23514OnCancelled &&
+          state.payload?.status === 'CANCELLED'
+        ) {
+          return {
+            data: null,
+            error: {
+              code: '23514',
+              message: 'new row for relation "appointments" violates check constraint "appointments_status_check"',
+            },
+          };
+        }
+        const updated = [];
+        for (const row of list) {
+          if (matches(row)) {
+            Object.assign(row, state.payload);
+            updated.push({ ...row });
+          }
+        }
+        return { data: updated, error: null };
+      }
+
+      if (state.action === 'insert') {
+        const toInsert = Array.isArray(state.payload) ? state.payload : [state.payload];
+        const inserted = toInsert.map((item, idx) => ({ id: `ins-${list.length + idx + 1}`, ...item }));
+        list.push(...inserted);
+        return { data: inserted, error: null };
+      }
+
+      return { data: null, error: null };
+    };
+
+    const chain = {
+      select() {
+        return chain;
+      },
+      update(obj) {
+        state.action = 'update';
+        state.payload = obj;
+        return chain;
+      },
+      insert(obj) {
+        state.action = 'insert';
+        state.payload = obj;
+        return chain;
+      },
+      eq(col, val) {
+        state.filters.push([col, val]);
+        return chain;
+      },
+      in(col, arr) {
+        state.inFilters.push([col, arr]);
+        return chain;
+      },
+      single() {
+        const res = execute();
+        if (res.error) return Promise.resolve({ data: null, error: res.error });
+        return Promise.resolve({ data: res.data?.[0] || null, error: null });
+      },
+      maybeSingle() {
+        const res = execute();
+        if (res.error) return Promise.resolve({ data: null, error: res.error });
+        return Promise.resolve({ data: res.data?.[0] || null, error: null });
+      },
+      then(resolve) {
+        return Promise.resolve(execute()).then(resolve);
+      },
+    };
+    return chain;
+  };
+
+  return {
+    patients,
+    appointments,
+    waQueue,
+    from: (table) => createQuery(table),
+  };
+}
+
+// Test 13.1: Cancel appointment dengan simulasi error constraint 23514 -> sukses fallback & batalkan wa_queue PENDING
+const mockCancelDb = createMockAppointmentAdmin({ simulate23514OnCancelled: true });
+const cancelRes = await applyAppointmentPatch(mockCancelDb, 'appt-akmal', {
+  status: 'CANCELLED',
+  notify_patient_wa: false,
+});
+assert(
+  cancelRes.ok === true &&
+    cancelRes.httpStatus === 200 &&
+    mockCancelDb.appointments[0].status === 'RESCHEDULED' &&
+    mockCancelDb.appointments[0].notes.includes('[DIBATALKAN]') &&
+    mockCancelDb.waQueue.every((q) => q.status === 'CANCELLED'),
+  'Pembatalan jadwal (CANCELLED) otomatis lolos fallback constraint 23514 & membatalkan semua wa_queue PENDING'
+);
+
+// Test 13.2: Update catatan & paket dengan slot_start WITA (+08:00) yang sama dgn UTC (+00:00) di DB -> tidak bentrok dengan diri sendiri
+const mockNotesDb = createMockAppointmentAdmin();
+const notesRes = await applyAppointmentPatch(mockNotesDb, 'appt-akmal', {
+  slot_start: '2026-12-04T16:00:00+08:00', // Sama persis dgn 2026-12-04T08:00:00+00:00
+  package_type: 'PACKAGE_3X_400K',
+  complaint_summary: 'Catatan terbaru pasien',
+  notify_patient_wa: false,
+});
+assert(
+  notesRes.ok === true &&
+    notesRes.httpStatus === 200 &&
+    mockNotesDb.appointments[0].package_type === 'PACKAGE_3X_400K' &&
+    mockNotesDb.appointments[0].notes.includes('Catatan terbaru pasien') &&
+    mockNotesDb.waQueue.every((q) => q.status === 'PENDING'),
+  'Update catatan/paket pada jam yang sama (+08:00 vs +00:00) sukses tanpa bentrok diri sendiri & tidak merusak antrean WA'
+);
+
+// Test 13.3: Edit patient_name & patient_phone (nomor baru unik) -> update patients & sync nama di wa_queue PENDING
+const mockEditPatientDb = createMockAppointmentAdmin();
+const editPatRes = await applyAppointmentPatch(mockEditPatientDb, 'appt-akmal', {
+  patient_name: 'Akmaluddin S.Pd',
+  patient_phone: '0852-1122-3344',
+  notify_patient_wa: false,
+});
+assert(
+  editPatRes.ok === true &&
+    mockEditPatientDb.patients[0].whatsapp === '6285211223344' &&
+    mockEditPatientDb.patients[0].full_name === 'Akmaluddin S.Pd' &&
+    mockEditPatientDb.waQueue.every(
+      (q) => q.patient_id === 'pat-1' && q.message_body.includes('Akmaluddin S.Pd')
+    ),
+  'Edit nama & nomor WA baru memperbarui tabel patients & menyinkronkan message_body wa_queue PENDING'
+);
+
+// Test 13.4: Edit patient_phone ke nomor yang sudah dimiliki pasien lain -> reassign patient_id tanpa unique error & sync wa_queue PENDING
+const mockReassignDb = createMockAppointmentAdmin();
+const reassignRes = await applyAppointmentPatch(mockReassignDb, 'appt-akmal', {
+  patient_name: 'Akmaluddin Baru',
+  patient_phone: '081344556677', // sudah dimiliki pat-2
+  notify_patient_wa: false,
+});
+assert(
+  reassignRes.ok === true &&
+    mockReassignDb.appointments[0].patient_id === 'pat-2' &&
+    mockReassignDb.patients[1].full_name === 'Akmaluddin Baru' &&
+    mockReassignDb.waQueue.every(
+      (q) => q.patient_id === 'pat-2' && q.message_body.includes('Akmaluddin Baru')
+    ),
+  'Edit nomor WA ke nomor milik record pasien lain memindahkan appointments.patient_id & menyinkronkan wa_queue PENDING tanpa error unique'
 );
 
 // -----------------------------------------------------------------------------

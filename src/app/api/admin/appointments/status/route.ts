@@ -49,14 +49,29 @@ export async function POST(request: Request) {
       updateData.amount_paid_idr = payload.amount_paid_idr;
     }
 
-    const { error: updateErr } = await admin
+    let { error: updateErr } = await admin
       .from('appointments')
       .update(updateData)
       .eq('id', payload.appointment_id);
 
+    if (
+      updateErr &&
+      updateData.status === 'CANCELLED' &&
+      (updateErr.code === '23514' || updateErr.message?.includes('appointments_status_check'))
+    ) {
+      const retryRes = await admin
+        .from('appointments')
+        .update({ ...updateData, status: 'RESCHEDULED' })
+        .eq('id', payload.appointment_id);
+      updateErr = retryRes.error;
+    }
+
     if (updateErr) {
       console.error('[Admin Status API] Update error:', updateErr);
-      return NextResponse.json({ error: 'Gagal memperbarui status reservasi.' }, { status: 500 });
+      return NextResponse.json(
+        { error: 'Gagal memperbarui status reservasi.', details: updateErr.message },
+        { status: 500 }
+      );
     }
 
     const nowMs = Date.now();
