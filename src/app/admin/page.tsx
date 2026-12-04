@@ -30,6 +30,10 @@ import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
 import { getTrafficSourceBadge } from '@/lib/utils/utm';
 import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
+import {
+  buildManualHMinus2hWaUrl,
+  buildManualPostTherapyWaUrl,
+} from '@/lib/wa/reminders';
 import { CLINIC_WA_DISPLAY } from '@/lib/config/clinic';
 import ManualBookingModal from '@/components/admin/ManualBookingModal';
 import EditAppointmentModal from '@/components/admin/EditAppointmentModal';
@@ -838,6 +842,46 @@ export default function AdminDashboardPage() {
                         </td>
 
                         <td className="py-3 px-3 text-right whitespace-nowrap space-x-1.5">
+                          {/* 1-Click Manual WA H-2J Reminder (CONFIRMED / BOOKED) */}
+                          {(appt.status === 'CONFIRMED' || appt.status === 'BOOKED') &&
+                            appt.patients?.whatsapp && (
+                              <a
+                                href={buildManualHMinus2hWaUrl({
+                                  whatsapp: appt.patients.whatsapp,
+                                  fullName: appt.patients.full_name || 'Bapak/Ibu',
+                                  slotStart: appt.slot_start,
+                                  serviceCategory: serviceMeta.category,
+                                  sessionFormat: serviceMeta.format,
+                                })}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition"
+                                title="Buka WhatsApp dengan teks pengingat H-2 jam siap kirim"
+                              >
+                                <MessageSquare className="h-3 w-3" />
+                                <span>WA H-2J</span>
+                              </a>
+                            )}
+
+                          {/* 1-Click Manual WA Post-Therapy Follow-Up (+3h) (COMPLETED) */}
+                          {isCompleted && appt.patients?.whatsapp && (
+                            <a
+                              href={buildManualPostTherapyWaUrl({
+                                whatsapp: appt.patients.whatsapp,
+                                fullName: appt.patients.full_name || 'Bapak/Ibu',
+                                serviceCategory: serviceMeta.category,
+                                sessionFormat: serviceMeta.format,
+                              })}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 transition"
+                              title="Buka WhatsApp dengan teks follow-up pasca terapi siap kirim"
+                            >
+                              <MessageSquare className="h-3 w-3" />
+                              <span>WA Pasca Terapi</span>
+                            </a>
+                          )}
+
                           {/* Resend Digital Ticket via Bot */}
                           {!isEffectiveCancelled(appt) && appt.patients?.whatsapp && (
                             <button
@@ -1117,7 +1161,7 @@ export default function AdminDashboardPage() {
             <p className="text-xs text-klinik-muted">
               Pasien: <strong>{activeModalAppt.patients?.full_name}</strong>
               <br />
-              Mengubah status ke <strong>COMPLETED</strong> akan otomatis menjadwalkan notifikasi WhatsApp ulasan (H+2 jam) dan follow-up klinis (H+3 hari).
+              Mengubah status ke <strong>COMPLETED</strong> akan otomatis menjadwalkan follow-up WhatsApp pasca terapi (+3 jam) dan pemantauan lanjutan (H+3 hari & H+7 hari).
             </p>
 
             <div>

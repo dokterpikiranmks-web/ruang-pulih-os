@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/server';
 import { createWITAISOString, getWITAParts } from '@/lib/utils/timezone';
-import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
+import { buildPostReviewQueueInsert } from '@/lib/wa/reminders';
 
 export const dynamic = 'force-dynamic';
 
@@ -76,9 +76,17 @@ export async function POST(request: Request) {
 
     const nowMs = Date.now();
 
-    // 3. Logic when status becomes COMPLETED -> Enqueue POST_REVIEW (+2h), H_PLUS_3 (+3 days), and WEEKLY_CHECKIN (H+7)
+    // 3. Logic when status becomes COMPLETED -> Enqueue POST_REVIEW (+3h, Fonnte Free safe, dual-service), H_PLUS_3 (+3 days), and WEEKLY_CHECKIN (H+7)
     if (payload.status === 'COMPLETED') {
-      const postReviewTime = new Date(nowMs + 2 * 60 * 60 * 1000).toISOString();
+      const postReviewRow = buildPostReviewQueueInsert({
+        appointmentId: payload.appointment_id,
+        patientId: patient.id,
+        fullName: patient.full_name,
+        packageType: appt.package_type,
+        notes: appt.notes,
+        slotStart: appt.slot_start,
+        nowMs,
+      });
 
       // H+3 days at 10:00 WITA
       const hPlus3Date = new Date(nowMs + 3 * 24 * 60 * 60 * 1000);
@@ -105,25 +113,7 @@ export async function POST(request: Request) {
       );
 
       const pinLast4 = patient.whatsapp ? patient.whatsapp.slice(-4) : '';
-      const reviewUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/review/${payload.appointment_id}`;
       const patientPwaUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/p/${patient.magic_token}`;
-      const serviceMeta = parseAppointmentServiceMeta({
-        package_type: appt.package_type,
-        notes: appt.notes,
-        slot_start: appt.slot_start,
-      });
-      const sessionNoun =
-        serviceMeta.category === 'HIPNOTERAPI'
-          ? 'sesi Konseling & Hipnoterapi Klinis'
-          : 'sesi terapi totok saraf';
-
-      const postReviewBody = `Terima kasih atas kunjungan sesi Anda hari ini di *Ruang Pulih Makassar*, Bapak/Ibu *${patient.full_name}*.
-
-Bagaimana perasaan Anda pasca ${sessionNoun} tadi? Kami sangat menghargai masukan Anda untuk peningkatan pelayanan kami:
-⭐ Berikan Ulasan Anda: ${reviewUrl}
-
-Pantau terus catatan protokol mandiri dan progres pemulihan Anda di Aplikasi Pasien Ruang Pulih:
-📱 Akses Aplikasi: ${patientPwaUrl}`;
 
       const hPlus3Body = `Halo Bapak/Ibu *${patient.full_name}*, ini adalah pesan pemantauan (follow-up) H+3 dari Ruang Pulih Makassar.
 
@@ -140,15 +130,7 @@ Bagaimana kabar tubuh dan pergerakan Anda hari ini? Mohon luangkan waktu 30 deti
 Semoga proses pemulihan Anda terus berjalan lancar dan semakin nyaman!`;
 
       await admin.from('wa_queue').insert([
-        {
-          appointment_id: payload.appointment_id,
-          patient_id: patient.id,
-          trigger_type: 'POST_REVIEW',
-          scheduled_for: postReviewTime,
-          message_body: postReviewBody,
-          status: 'PENDING',
-          retry_count: 0,
-        },
+        postReviewRow,
         {
           appointment_id: payload.appointment_id,
           patient_id: patient.id,

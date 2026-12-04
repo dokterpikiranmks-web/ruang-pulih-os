@@ -24,7 +24,11 @@ import {
   type ServicePackageKey,
   type SessionFormat,
 } from '@/lib/utils/service-meta';
+import { buildManualWaUrl } from '@/lib/wa/fonnte';
 import type { WATriggerType } from '@/types/database';
+
+export const POST_REVIEW_DELAY_HOURS = 3;
+export const POST_REVIEW_DELAY_MS = POST_REVIEW_DELAY_HOURS * 60 * 60 * 1000;
 
 export interface WAQueueInsertRow {
   appointment_id: string;
@@ -242,6 +246,142 @@ export function buildHMinus2hMessageBody(params: {
   }
 
   return `Halo *${params.fullName}*, pengingat keberangkatan: Sesi *Totok Saraf* Anda di Ruang Pulih Makassar akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nRuangan dan terapis kami di Jl. Batua Raya 10B No. 9, Makassar siap menyambut Anda. Hati-hati di jalan.`;
+}
+
+export interface BuildPostReviewMessageInput {
+  fullName: string;
+  serviceCategory?: ServiceCategory;
+  sessionFormat?: SessionFormat;
+  packageType?: string | null;
+  notes?: string | null;
+  slotStart?: string;
+}
+
+/**
+ * Builds post-therapy follow-up message (+3 hours after COMPLETED).
+ * Strictly free of https:// URLs (Fonnte Free safe), 0 "dokter" wording, and no 100% cure claims.
+ * Automatically differentiates Totok Saraf vs Hipnoterapi Klinis.
+ */
+export function buildPostReviewMessageBody(params: BuildPostReviewMessageInput): string {
+  const serviceCtx = resolveServiceContext({
+    serviceCategory: params.serviceCategory,
+    sessionFormat: params.sessionFormat,
+    packageType: params.packageType,
+    notes: params.notes,
+    slotStart: params.slotStart,
+  });
+
+  if (serviceCtx.category === 'HIPNOTERAPI') {
+    const formatSuffix = serviceCtx.format === 'ONLINE' ? ' (Online)' : '';
+    return `Halo Bapak/Ibu *${params.fullName}*, terima kasih telah menjalani sesi *Konseling & Hipnoterapi Klinis*${formatSuffix} hari ini bersama *Ruang Pulih Makassar*.
+
+Bagaimana rasa ketenangan, kenyamanan pikiran, dan kualitas istirahat/tidur Anda beberapa jam setelah sesi tadi?
+
+*Pengingat Latihan Mandiri:*
+- Luangkan 5-10 menit di rumah untuk latihan napas tenang dan relaksasi ringan seperti yang telah dipandu agar pikiran makin nyaman beradaptasi.
+- Beri ruang bagi diri sendiri untuk beristirahat cukup dan nikmati proses perubahan secara bertahap.
+
+Jika ada pertanyaan atau ingin memberi kabar mengenai perkembangan Anda, silakan balas pesan ini kapan saja. Praktisi kami siap mendampingi Anda.`;
+  }
+
+  return `Halo Bapak/Ibu *${params.fullName}*, terima kasih telah menjalani sesi *Totok Saraf* hari ini di *Ruang Pulih Makassar*.
+
+Bagaimana kondisi tubuh dan rasa nyaman Anda sekarang beberapa jam pasca sesi terapi tadi?
+
+*Catatan Adaptasi Pasca Sesi:*
+- Reaksi adaptasi ringan seperti rasa pegal halus, hangat, atau mengantuk selama 1-2 hari adalah hal yang wajar saat otot dan saraf mulai merelaksasi ketegangannya.
+- Perbanyak minum air hangat, hindari aktivitas angkat beban berat terlebih dahulu, dan berikan waktu istirahat yang cukup bagi tubuh.
+
+Setiap tubuh merespons pemulihan secara bertahap. Jika ada yang ingin ditanyakan atau ingin memberi kabar mengenai perkembangan tubuh Anda, silakan balas pesan ini kapan saja ya.`;
+}
+
+export interface BuildPostReviewQueueInput extends BuildPostReviewMessageInput {
+  appointmentId: string;
+  patientId: string;
+  nowMs?: number;
+}
+
+/**
+ * Builds the `wa_queue` insert row for `POST_REVIEW` scheduled exactly +3 hours after completion.
+ */
+export function buildPostReviewQueueInsert(input: BuildPostReviewQueueInput): WAQueueInsertRow {
+  const nowMs = typeof input.nowMs === 'number' ? input.nowMs : Date.now();
+  const scheduledFor = new Date(nowMs + POST_REVIEW_DELAY_MS).toISOString();
+
+  return {
+    appointment_id: input.appointmentId,
+    patient_id: input.patientId,
+    trigger_type: 'POST_REVIEW',
+    scheduled_for: scheduledFor,
+    message_body: buildPostReviewMessageBody({
+      fullName: input.fullName,
+      serviceCategory: input.serviceCategory,
+      sessionFormat: input.sessionFormat,
+      packageType: input.packageType,
+      notes: input.notes,
+      slotStart: input.slotStart,
+    }),
+    status: 'PENDING',
+    retry_count: 0,
+  };
+}
+
+export interface BuildManualHMinus2hWaUrlInput {
+  whatsapp: string;
+  fullName: string;
+  slotStart: string;
+  formattedTime?: string;
+  serviceCategory?: ServiceCategory;
+  sessionFormat?: SessionFormat;
+  packageType?: string | null;
+  notes?: string | null;
+}
+
+/**
+ * Generates a ready-to-click `https://wa.me/628...?text=...` URL for manual H-2 hour reminder.
+ */
+export function buildManualHMinus2hWaUrl(params: BuildManualHMinus2hWaUrlInput): string {
+  const serviceCtx = resolveServiceContext({
+    serviceCategory: params.serviceCategory,
+    sessionFormat: params.sessionFormat,
+    packageType: params.packageType,
+    notes: params.notes,
+    slotStart: params.slotStart,
+  });
+
+  const parsedDate = new Date(params.slotStart);
+  const formattedTime =
+    params.formattedTime ||
+    (!isNaN(parsedDate.getTime()) ? formatWITATime(parsedDate) : params.slotStart);
+
+  const message = buildHMinus2hMessageBody({
+    fullName: params.fullName,
+    formattedTime,
+    serviceCategory: serviceCtx.category,
+    sessionFormat: serviceCtx.format,
+  });
+
+  return buildManualWaUrl(params.whatsapp, message);
+}
+
+export interface BuildManualPostTherapyWaUrlInput extends BuildPostReviewMessageInput {
+  whatsapp: string;
+}
+
+/**
+ * Generates a ready-to-click `https://wa.me/628...?text=...` URL for manual post-therapy (+3h) follow-up.
+ */
+export function buildManualPostTherapyWaUrl(params: BuildManualPostTherapyWaUrlInput): string {
+  const message = buildPostReviewMessageBody({
+    fullName: params.fullName,
+    serviceCategory: params.serviceCategory,
+    sessionFormat: params.sessionFormat,
+    packageType: params.packageType,
+    notes: params.notes,
+    slotStart: params.slotStart,
+  });
+
+  return buildManualWaUrl(params.whatsapp, message);
 }
 
 /**

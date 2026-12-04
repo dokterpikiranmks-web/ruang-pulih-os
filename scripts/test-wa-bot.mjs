@@ -41,6 +41,11 @@ import {
   buildHMinus1MessageBody,
   buildHMinus2hMessageBody,
   buildPreVisitReminderInserts,
+  buildPostReviewMessageBody,
+  buildPostReviewQueueInsert,
+  buildManualHMinus2hWaUrl,
+  buildManualPostTherapyWaUrl,
+  POST_REVIEW_DELAY_HOURS,
 } from '../src/lib/wa/reminders.ts';
 import { deliverBookingTicketWithFallback } from '../src/lib/wa/ticket-delivery.ts';
 import {
@@ -1037,6 +1042,187 @@ assert(
       (q) => q.patient_id === 'pat-2' && q.message_body.includes('Akmaluddin Baru')
     ),
   'Edit nomor WA ke nomor milik record pasien lain memindahkan appointments.patient_id & menyinkronkan wa_queue PENDING tanpa error unique'
+);
+
+// -----------------------------------------------------------------------------
+// TEST SUITE 14: POST_REVIEW (+3 JAM) DUAL-SERVICE & TOMBOL 1-KLIK WA MANUAL (H-2J & PASCA TERAPI)
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 14] Penjadwalan POST_REVIEW (+3 Jam) & Generator Link Manual wa.me (H-2J & Pasca Terapi)\x1b[0m');
+
+const completedAtMs = new Date('2026-12-04T11:00:00+08:00').getTime();
+
+// 1. POST_REVIEW Totok Saraf -> scheduled_for tepat +3 jam, bebas https://, edukasi adaptasi ringan
+const postReviewTotokRow = buildPostReviewQueueInsert({
+  appointmentId: 'appt-totok-done',
+  patientId: 'pat-totok-1',
+  fullName: 'Pak Akmal',
+  packageType: 'SINGLE_150K',
+  notes: '[LAYANAN:SINGLE_150K|FORMAT:OFFLINE|TARIF:150000] pinggang pegal',
+  slotStart: '2026-12-04T10:00:00+08:00',
+  nowMs: completedAtMs,
+});
+
+const postReviewDiffMs = new Date(postReviewTotokRow.scheduled_for).getTime() - completedAtMs;
+assert(
+  POST_REVIEW_DELAY_HOURS === 3 &&
+    postReviewTotokRow.trigger_type === 'POST_REVIEW' &&
+    postReviewTotokRow.status === 'PENDING' &&
+    postReviewDiffMs === 3 * 60 * 60 * 1000,
+  'POST_REVIEW dijadwalkan tepat +3 jam setelah sesi selesai (bukan langsung kirim detik itu juga)',
+  `Selisih ms: ${postReviewDiffMs}`
+);
+
+const totokPostLower = postReviewTotokRow.message_body.toLowerCase();
+assert(
+  postReviewTotokRow.message_body.includes('Pak Akmal') &&
+    postReviewTotokRow.message_body.includes('Totok Saraf') &&
+    totokPostLower.includes('pegal') &&
+    totokPostLower.includes('mengantuk') &&
+    totokPostLower.includes('air hangat') &&
+    totokPostLower.includes('istirahat') &&
+    !totokPostLower.includes('http://') &&
+    !totokPostLower.includes('https://') &&
+    !totokPostLower.includes('dokter') &&
+    !totokPostLower.includes('sembuh 100%'),
+  'Template POST_REVIEW Totok Saraf memuat cek kondisi tubuh, edukasi adaptasi ringan (pegal/mengantuk, air hangat & istirahat), bebas https://, 0 dokter, & tanpa klaim sembuh 100%'
+);
+
+// 2. POST_REVIEW Hipnoterapi Klinis -> scheduled_for +3 jam, ketenangan/tidur, latihan relaksasi, 0 dokter, bebas https://
+const postReviewHipnoRow = buildPostReviewQueueInsert({
+  appointmentId: 'appt-hipno-done',
+  patientId: 'pat-hipno-1',
+  fullName: 'Ibu Rina',
+  packageType: 'SINGLE_150K',
+  notes: '[LAYANAN:HIPNOTERAPI_LENGKAP|FORMAT:ONLINE|TARIF:600000] insomnia & cemas',
+  slotStart: '2026-12-04T20:30:00+08:00',
+  nowMs: completedAtMs,
+});
+
+const hipnoPostLower = postReviewHipnoRow.message_body.toLowerCase();
+assert(
+  new Date(postReviewHipnoRow.scheduled_for).getTime() - completedAtMs === 3 * 60 * 60 * 1000 &&
+    postReviewHipnoRow.message_body.includes('Ibu Rina') &&
+    postReviewHipnoRow.message_body.includes('Hipnoterapi Klinis') &&
+    !hipnoPostLower.includes('totok saraf') &&
+    hipnoPostLower.includes('ketenangan') &&
+    hipnoPostLower.includes('tidur') &&
+    hipnoPostLower.includes('relaksasi') &&
+    hipnoPostLower.includes('pertanyaan') &&
+    !hipnoPostLower.includes('http://') &&
+    !hipnoPostLower.includes('https://') &&
+    !hipnoPostLower.includes('dokter') &&
+    !hipnoPostLower.includes('sembuh 100%'),
+  'Template POST_REVIEW Hipnoterapi Klinis memuat cek ketenangan/tidur, pengingat latihan relaksasi di rumah, undangan bertanya, bebas https://, dan 0 kata dokter'
+);
+
+// Verifikasi route status COMPLETED menggunakan helper POST_REVIEW +3 jam (bukan +2 jam lama)
+const statusRouteSource = fs.readFileSync(
+  path.join(rootDir, 'src', 'app', 'api', 'admin', 'appointments', 'status', 'route.ts'),
+  'utf8'
+);
+assert(
+  statusRouteSource.includes('buildPostReviewQueueInsert') &&
+    !statusRouteSource.includes('nowMs + 2 * 60 * 60 * 1000'),
+  'Route /api/admin/appointments/status memakai buildPostReviewQueueInsert (+3 jam) saat status COMPLETED'
+);
+
+// 3. Generator link 1-klik wa.me H-2 Jam (Totok Saraf, Hipnoterapi Offline, Hipnoterapi Online)
+const manualH2TotokUrl = buildManualHMinus2hWaUrl({
+  whatsapp: '0812-3456-7890',
+  fullName: 'Pak Hasan',
+  slotStart: '2026-12-05T16:00:00+08:00',
+  serviceCategory: 'TOTOK_SARAF',
+  sessionFormat: 'OFFLINE',
+});
+const manualH2TotokText = decodeURIComponent(manualH2TotokUrl.split('?text=')[1] || '');
+assert(
+  manualH2TotokUrl.startsWith('https://wa.me/6281234567890?text=') &&
+    manualH2TotokText.includes('Pak Hasan') &&
+    manualH2TotokText.includes('16:00 WITA') &&
+    manualH2TotokText.includes('Totok Saraf') &&
+    !manualH2TotokText.includes('https://'),
+  'Generator wa.me H-2J Totok Saraf menghasilkan link 628... dengan nama, jam WITA, dan teks Totok Saraf'
+);
+
+const manualH2HipnoOfflineUrl = buildManualHMinus2hWaUrl({
+  whatsapp: '+62 813-9988-7766',
+  fullName: 'Ibu Sari',
+  slotStart: '2026-12-05T12:30:00+08:00',
+  serviceCategory: 'HIPNOTERAPI',
+  sessionFormat: 'OFFLINE',
+});
+const manualH2HipnoOfflineText = decodeURIComponent(manualH2HipnoOfflineUrl.split('?text=')[1] || '');
+assert(
+  manualH2HipnoOfflineUrl.startsWith('https://wa.me/6281399887766?text=') &&
+    manualH2HipnoOfflineText.includes('Ibu Sari') &&
+    manualH2HipnoOfflineText.includes('12:30 WITA') &&
+    manualH2HipnoOfflineText.includes('Hipnoterapi Klinis') &&
+    manualH2HipnoOfflineText.includes('Jl. Batua Raya 10B No. 9, Makassar') &&
+    !manualH2HipnoOfflineText.toLowerCase().includes('totok saraf'),
+  'Generator wa.me H-2J Hipnoterapi Offline menghasilkan link 628... dengan jam 12:30 WITA & alamat klinik'
+);
+
+const manualH2HipnoOnlineUrl = buildManualHMinus2hWaUrl({
+  whatsapp: '0852-1100-2200',
+  fullName: 'Bapak Andi',
+  slotStart: '2026-12-05T20:30:00+08:00',
+  serviceCategory: 'HIPNOTERAPI',
+  sessionFormat: 'ONLINE',
+});
+const manualH2HipnoOnlineText = decodeURIComponent(manualH2HipnoOnlineUrl.split('?text=')[1] || '');
+assert(
+  manualH2HipnoOnlineUrl.startsWith('https://wa.me/6285211002200?text=') &&
+    manualH2HipnoOnlineText.includes('Bapak Andi') &&
+    manualH2HipnoOnlineText.includes('20:30 WITA') &&
+    manualH2HipnoOnlineText.includes('Online') &&
+    !manualH2HipnoOnlineText.includes('Hati-hati di jalan'),
+  'Generator wa.me H-2J Hipnoterapi Online menghasilkan link 628... dengan jam 20:30 WITA & teks Online'
+);
+
+// 4. Generator link 1-klik wa.me Pasca Terapi (+3 Jam) (Totok Saraf & Hipnoterapi)
+const manualPostTotokUrl = buildManualPostTherapyWaUrl({
+  whatsapp: '0812-3456-7890',
+  fullName: 'Pak Hasan',
+  serviceCategory: 'TOTOK_SARAF',
+});
+const manualPostTotokText = decodeURIComponent(manualPostTotokUrl.split('?text=')[1] || '');
+assert(
+  manualPostTotokUrl.startsWith('https://wa.me/6281234567890?text=') &&
+    manualPostTotokText.includes('Pak Hasan') &&
+    manualPostTotokText.includes('Totok Saraf') &&
+    manualPostTotokText.toLowerCase().includes('air hangat') &&
+    !manualPostTotokText.includes('https://'),
+  'Generator wa.me Pasca Terapi Totok Saraf menghasilkan link 628... siap kirim sesuai nama & layanan'
+);
+
+const manualPostHipnoUrl = buildManualPostTherapyWaUrl({
+  whatsapp: '+62 813-9988-7766',
+  fullName: 'Ibu Sari',
+  serviceCategory: 'HIPNOTERAPI',
+  sessionFormat: 'OFFLINE',
+});
+const manualPostHipnoText = decodeURIComponent(manualPostHipnoUrl.split('?text=')[1] || '');
+assert(
+  manualPostHipnoUrl.startsWith('https://wa.me/6281399887766?text=') &&
+    manualPostHipnoText.includes('Ibu Sari') &&
+    manualPostHipnoText.includes('Hipnoterapi Klinis') &&
+    manualPostHipnoText.toLowerCase().includes('relaksasi') &&
+    !manualPostHipnoText.toLowerCase().includes('dokter') &&
+    !manualPostHipnoText.includes('https://'),
+  'Generator wa.me Pasca Terapi Hipnoterapi menghasilkan link 628... siap kirim sesuai nama & layanan'
+);
+
+// Verifikasi /admin memuat tombol 1-klik WA H-2J & WA Pasca Terapi
+const adminPageSource = fs.readFileSync(
+  path.join(rootDir, 'src', 'app', 'admin', 'page.tsx'),
+  'utf8'
+);
+assert(
+  adminPageSource.includes('WA H-2J') &&
+    adminPageSource.includes('WA Pasca Terapi') &&
+    adminPageSource.includes('buildManualHMinus2hWaUrl') &&
+    adminPageSource.includes('buildManualPostTherapyWaUrl'),
+  'Halaman /admin menampilkan tombol 1-klik WA H-2J dan WA Pasca Terapi terhubung ke generator wa.me'
 );
 
 // -----------------------------------------------------------------------------
