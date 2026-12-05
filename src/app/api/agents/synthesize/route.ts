@@ -1,8 +1,11 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/server';
+import type { Json } from '@/types/database';
 import { runClinicalOrchestrator } from '@/lib/agents/orchestrator';
 import type { PatientContext } from '@/lib/agents/agent0-gatekeeper';
+import type { ClinicAssessmentData } from '@/lib/ai/clinical-knowledge';
+import { stripServiceMetaTag } from '@/lib/utils/service-meta';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60; // Extend Vercel / serverless runtime execution timeout to 60s
@@ -10,6 +13,7 @@ export const maxDuration = 60; // Extend Vercel / serverless runtime execution t
 const SynthesizeRequestSchema = z.object({
   patient_id: z.string().uuid('ID Pasien tidak valid'),
   intake_id: z.string().uuid().optional().nullable(),
+  clinic_assessment: z.any().optional(),
 });
 
 export async function POST(request: Request) {
@@ -63,25 +67,51 @@ export async function POST(request: Request) {
       disrupted_activity?: string;
     } | null;
 
-    // Extract clinical_intake if present in atm_timeline_json
+    // Extract clinical_intake & clinic_assessment if present in JSONB columns
     const atmJson = (intake?.atm_timeline_json as Record<string, unknown>) || {};
+    const vitalsJson = (intake?.practitioner_vitals_json as Record<string, unknown>) || {};
     const clinicalIntakeData = (atmJson.clinical_intake as PatientContext['clinical_intake']) || undefined;
+    const storedClinicAssessment =
+      (payload.clinic_assessment as ClinicAssessmentData | undefined) ||
+      (vitalsJson.clinic_assessment as ClinicAssessmentData | undefined) ||
+      (atmJson.clinic_assessment as ClinicAssessmentData | undefined) ||
+      undefined;
 
-    // Extract complaint text prioritizing explicit notes or lead triage or intake
-    let resolvedComplaint = lead?.complaint_category || appointment?.notes || 'Keluhan umum';
-    if (appointment?.notes && !lead?.complaint_category) {
-      resolvedComplaint = appointment.notes;
-    }
+    // Extract complaint text prioritizing clinic assessment, then lead triage, then clean booking notes
+    const cleanApptNotes = stripServiceMetaTag(appointment?.notes);
+    const resolvedComplaint =
+      storedClinicAssessment?.chief_complaint_note ||
+      (storedClinicAssessment?.complaint_areas && storedClinicAssessment.complaint_areas.length > 0
+        ? storedClinicAssessment.complaint_areas.join(', ')
+        : '') ||
+      lead?.complaint_category ||
+      cleanApptNotes ||
+      'Keluhan umum';
 
-    // 4. Construct PatientContext
+    // 4. Construct PatientContext (never blocks when pre-visit intake is absent)
     const ctx: PatientContext = {
       full_name: patient.full_name,
-      age: patient.age,
+      age: storedClinicAssessment?.age ?? patient.age,
       complaint_category: resolvedComplaint,
-      duration: lead?.duration || clinicalIntakeData?.lama_keluhan || 'Beberapa bulan',
-      disrupted_activity: lead?.disrupted_activity || clinicalIntakeData?.tingkat_gangguan || 'Aktivitas harian',
-      red_flag_checklist: (intake?.red_flag_checklist as string[]) || [],
-      has_red_flag: intake?.has_red_flag || false,
+      duration:
+        storedClinicAssessment?.duration_category ||
+        lead?.duration ||
+        clinicalIntakeData?.lama_keluhan ||
+        'Tidak dicatat',
+      disrupted_activity:
+        lead?.disrupted_activity ||
+        clinicalIntakeData?.tingkat_gangguan ||
+        (storedClinicAssessment?.occupation_activity || []).join(', ') ||
+        'Aktivitas harian',
+      red_flag_checklist: [
+        ...((intake?.red_flag_checklist as string[]) || []),
+        ...(storedClinicAssessment?.red_flag_symptoms || []),
+      ],
+      has_red_flag: Boolean(
+        intake?.has_red_flag ||
+          (storedClinicAssessment?.red_flag_symptoms &&
+            storedClinicAssessment.red_flag_symptoms.length > 0)
+      ),
       medications_json: (intake?.medications_json as unknown[]) || [],
       lab_results_json: (intake?.lab_results_json as unknown[]) || [],
       atm_timeline_json: atmJson,
@@ -89,23 +119,25 @@ export async function POST(request: Request) {
       autonomic_mindbody_json: (intake?.autonomic_mindbody_json as Record<string, unknown>) || {},
       somatic_pain_map: (intake?.somatic_pain_map as Record<string, unknown>) || {},
       voice_transcript: intake?.voice_transcript || '',
-      practitioner_vitals_json: (intake?.practitioner_vitals_json as Record<string, unknown>) || {},
-      practitioner_notes: intake?.practitioner_notes || '',
+      practitioner_vitals_json: vitalsJson,
+      practitioner_notes: storedClinicAssessment?.practitioner_notes || intake?.practitioner_notes || '',
+      clinic_assessment: storedClinicAssessment,
       clinical_intake: clinicalIntakeData,
     };
 
-    const confidenceScore = intake?.confidence_score || 78;
+    const confidenceScore = storedClinicAssessment ? 95 : intake?.confidence_score || 85;
 
-    // 5. Run Clinical Orchestrator
+    // 5. Run Clinical Orchestrator (Upgraded Dewan Pakar AI V2)
     const consensusOutput = await runClinicalOrchestrator(ctx, {
       confidence_score: confidenceScore,
     });
 
     // 6. Save result to clinical_protocols table with status = 'DRAFT_REVIEW'
-    // Backward-compatible JSON: store protocol_phases, patient_guide, and diagnostic meta inside final_protocol_json
+    // Backward-compatible JSON: store phases, patient_guide, council_v2, and meta inside final_protocol_json
     const storedFinalProtocol = {
       phases: consensusOutput.protocol_phases,
       patient_guide: consensusOutput.patient_guide,
+      council_v2: consensusOutput.council_v2 || null,
       meta: {
         generation_source: consensusOutput.meta.generation_source,
         model_used: consensusOutput.meta.model_used,
@@ -123,7 +155,7 @@ export async function POST(request: Request) {
         domain_scores_json: consensusOutput.domain_scores,
         agent_outputs_json: consensusOutput.root_cause_matrix,
         safety_audit_json: consensusOutput.safety_audit,
-        final_protocol_json: storedFinalProtocol,
+        final_protocol_json: storedFinalProtocol as unknown as Json,
         practitioner_summary: consensusOutput.practitioner_summary,
         patient_friendly_summary: consensusOutput.patient_friendly_summary,
         loops_executed: consensusOutput.meta.loops_executed,

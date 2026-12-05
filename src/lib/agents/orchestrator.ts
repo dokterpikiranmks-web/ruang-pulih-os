@@ -5,7 +5,7 @@ import { runAgent2MindBody } from './agent2-mindbody';
 import { runAgent3Somatic } from './agent3-somatic';
 import { runAgent4Nutrition } from './agent4-nutrition';
 import { runAgent5Safety } from './agent5-safety';
-import { runAgent6Synthesizer } from './agent6-synthesizer';
+import { runCouncilEngine } from '@/lib/ai/council-engine';
 
 export interface OrchestratorOptions {
   confidence_score?: number;
@@ -30,7 +30,22 @@ export async function runClinicalOrchestrator(
   const gatekeeperResult = await runAgent0Gatekeeper(ctx);
 
   if (gatekeeperResult.red_flag) {
-    // SHORT-CIRCUIT: DO NOT invoke Agents 1-6!
+    // SHORT-CIRCUIT: DO NOT invoke Agents 1-6! Build grounded emergency V2 payload deterministically.
+    const emergencyCouncil = await runCouncilEngine({ ...ctx, has_red_flag: true });
+    emergencyCouncil.council_v2.practitioner_protocol.red_flag_alert = {
+      has_red_flag: true,
+      urgency_level: 'RUJUK_MEDIS',
+      findings: Array.from(
+        new Set([
+          ...emergencyCouncil.council_v2.practitioner_protocol.red_flag_alert.findings,
+          gatekeeperResult.emergency_action || 'Red Flag terdeteksi.',
+        ])
+      ),
+      action:
+        gatekeeperResult.emergency_action ||
+        emergencyCouncil.council_v2.practitioner_protocol.red_flag_alert.action,
+    };
+
     return {
       status: 'DRAFT_REVIEW',
       red_flag_detected: true,
@@ -54,6 +69,7 @@ export async function runClinicalOrchestrator(
       practitioner_summary: `PERINGATAN: Red Flag terdeteksi. ${gatekeeperResult.emergency_action}`,
       patient_friendly_summary:
         'Mohon perhatian: Berdasarkan data gejala Anda, ada indikasi kondisi yang memerlukan pemeriksaan medis darurat terlebih dahulu sebelum menjalani terapi totok saraf. Harap segera periksakan diri ke IGD terdekat.',
+      council_v2: emergencyCouncil.council_v2,
       meta: {
         loops_executed: 0,
         model_used: 'agent0-gatekeeper-emergency',
@@ -129,18 +145,15 @@ export async function runClinicalOrchestrator(
     }));
   }
 
-  // 4. AGENT 6: CHIEF SYNTHESIZER
-  const synthesis = await runAgent6Synthesizer(
-    currentProposals,
-    safetyAudits,
-    gatekeeperResult.atm_timeline,
-    ctx
-  );
+  // 4. DEWAN PAKAR AI V2 ENGINE (Grounded 4-Pillar Clinical Knowledge + Dual Output + Guard)
+  const synthesis = await runCouncilEngine(ctx);
 
   return {
     status: 'DRAFT_REVIEW',
-    red_flag_detected: false,
-    red_flag_action: null,
+    red_flag_detected: synthesis.council_v2.practitioner_protocol.red_flag_alert.has_red_flag,
+    red_flag_action: synthesis.council_v2.practitioner_protocol.red_flag_alert.has_red_flag
+      ? synthesis.council_v2.practitioner_protocol.red_flag_alert.action
+      : null,
     confidence_score: initialConfidence,
     domain_scores: synthesis.domain_scores,
     root_cause_matrix: gatekeeperResult.atm_timeline,
@@ -149,6 +162,7 @@ export async function runClinicalOrchestrator(
     practitioner_summary: synthesis.practitioner_summary,
     patient_friendly_summary: synthesis.patient_friendly_summary,
     patient_guide: synthesis.patient_guide,
+    council_v2: synthesis.council_v2,
     meta: {
       loops_executed: loopCount,
       model_used: synthesis.model_used,

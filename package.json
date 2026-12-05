@@ -13,7 +13,8 @@
     "test:phase4": "tsx scripts/test-phase4.mjs",
     "test:pixel-utm": "tsx scripts/test-pixel-utm.mjs",
     "test:wa-bot": "tsx scripts/test-wa-bot.mjs",
-    "test:all": "tsx scripts/test-phase1.mjs && tsx scripts/test-phase2.mjs && tsx scripts/test-phase3.mjs && tsx scripts/test-phase4.mjs && tsx scripts/test-pixel-utm.mjs && tsx scripts/test-wa-bot.mjs"
+    "test:clinical-ai": "tsx scripts/test-clinical-ai.mjs",
+    "test:all": "tsx scripts/test-phase1.mjs && tsx scripts/test-phase2.mjs && tsx scripts/test-phase3.mjs && tsx scripts/test-phase4.mjs && tsx scripts/test-pixel-utm.mjs && tsx scripts/test-wa-bot.mjs && tsx scripts/test-clinical-ai.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",

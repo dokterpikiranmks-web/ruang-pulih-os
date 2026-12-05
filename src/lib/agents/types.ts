@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CouncilV2Payload } from '@/lib/ai/council-engine';
 
 export type TrafficLight = 'GREEN' | 'YELLOW' | 'RED';
 export type EvidenceTier = 'Tier A' | 'Tier B' | 'Tier C';
@@ -89,6 +90,7 @@ export const ClinicalConsensusOutputSchema = z.object({
   practitioner_summary: z.string(),
   patient_friendly_summary: z.string(),
   patient_guide: PatientGuideSchema.optional(),
+  council_v2: z.custom<CouncilV2Payload>().optional(),
   meta: z.object({
     loops_executed: z.number().int().default(1),
     model_used: z.string(),
