@@ -121,17 +121,20 @@ export function buildBookingTicketMessage(params: {
     /\/+$/,
     ''
   );
-  const ticketUrl = `${baseUrl}/intake/${params.magicToken}`;
-  const cleanHost = baseUrl.replace(/^https?:\/\//i, '');
   const gmapsUrl =
     params.gmapsUrl ||
     process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
     process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
     'https://maps.google.com/?q=Ruang+Pulih+Makassar';
+  // Keep ticketUrl pointing to clinic page/maps instead of pre-visit intake form
+  const ticketUrl = `${baseUrl}/#booking`;
 
   const formattedDateTime = formatWITADateTime(new Date(params.slotStart));
   const priceText = `Rp ${meta.priceIdr.toLocaleString('id-ID')}`;
   const format = params.sessionFormat || meta.format;
+
+  const noMobileFormNote =
+    'Catatan: Tidak perlu isi formulir dari HP — pemeriksaan & pendataan keluhan dilakukan langsung saat Anda tiba di klinik.';
 
   if (meta.category === 'HIPNOTERAPI') {
     const gatewayMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
@@ -145,13 +148,11 @@ export function buildBookingTicketMessage(params: {
 - Hindari konsumsi kafein berlebih 2 jam sebelum sesi.
 ${format === 'ONLINE' ? '- Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : '- Mohon hadir 10 menit lebih awal.'}
 
-*Kuesioner Awal (Opsional):*
-Buka ${cleanHost}/intake/${params.magicToken}
-(Gunakan PIN: *${params.pinLast4}*)
+${format === 'ONLINE' ? 'Catatan: Tidak perlu isi formulir dari HP — asesmen & pendataan keluhan dilakukan langsung bersama praktisi saat sesi dimulai.' : noMobileFormNote}
 
 Sampai jumpa di sesi Anda!`;
 
-    const manualMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi oleh praktisi:
+    const manualMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
 📅 *Jadwal Sesi:* ${formattedDateTime}
 📍 *Format:* ${format === 'ONLINE' ? 'Online via Video Call' : `Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (${gmapsUrl})`}
@@ -162,9 +163,7 @@ Sampai jumpa di sesi Anda!`;
 - Hindari konsumsi kafein berlebih 2 jam sebelum sesi.
 ${format === 'ONLINE' ? '- Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : '- Mohon hadir 10 menit lebih awal.'}
 
-📝 *Kuesioner Awal (Opsional tapi Dianjurkan):*
-🔗 ${ticketUrl}
-*(Gunakan 4 digit terakhir nomor WhatsApp Anda: **${params.pinLast4}** sebagai PIN masuk)*
+✅ ${format === 'ONLINE' ? 'Catatan: Tidak perlu isi formulir dari HP — asesmen & pendataan keluhan dilakukan langsung bersama praktisi saat sesi dimulai.' : noMobileFormNote}
 
 Sampai jumpa di sesi Anda!`;
 
@@ -182,13 +181,11 @@ Sampai jumpa di sesi Anda!`;
 - Hindari makan berat 1 jam sebelum sesi terapi.
 - Mohon hadir 10 menit lebih awal.
 
-*Pra-Pemeriksaan Awal (Opsional):*
-Buka ${cleanHost}/intake/${params.magicToken}
-(Gunakan 4 digit terakhir nomor WA Anda: *${params.pinLast4}* sebagai PIN)
+${noMobileFormNote}
 
 Sampai jumpa di Ruang Pulih Makassar!`;
 
-  const manualMessage = `Halo *${params.fullName}*, jadwal terapi Anda di *Ruang Pulih Makassar* telah terkonfirmasi oleh praktisi:
+  const manualMessage = `Halo *${params.fullName}*, jadwal *Totok Saraf* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
 📅 *Jadwal Terapi:* ${formattedDateTime}
 📍 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar
@@ -196,14 +193,11 @@ Sampai jumpa di Ruang Pulih Makassar!`;
 🏷️ *Pilihan Paket:* ${meta.label} (${priceText})
 
 💡 *Tips Persiapan:*
-- Kenakan pakaian longgar/nyaman (kaos & celana training).
+- Kenakan pakaian longgar dan nyaman (kaos & celana training).
 - Hindari makan berat 1 jam sebelum sesi terapi.
 - Mohon hadir 10 menit lebih awal.
 
-📝 *Pra-Pemeriksaan Awal (Opsional tapi Sangat Dianjurkan):*
-Agar terapis kami dapat mempelajari perkembangan kondisi Anda sebelum tiba, silakan isi formulir singkat & foto obat/hasil lab Anda di sini:
-🔗 ${ticketUrl}
-*(Gunakan 4 digit terakhir nomor WhatsApp Anda: **${params.pinLast4}** sebagai PIN masuk)*
+✅ ${noMobileFormNote}
 
 Sampai jumpa di Ruang Pulih Makassar!`;
 

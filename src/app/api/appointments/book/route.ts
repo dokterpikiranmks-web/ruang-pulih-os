@@ -9,8 +9,14 @@ import {
   createWITAISOString,
 } from '@/lib/utils/timezone';
 import {
-  buildPreVisitReminderInserts,
-} from '@/lib/wa/reminders';
+  encodeServiceNotes,
+  inferSlotDurationMinutes,
+  SERVICE_PACKAGE_CATALOG,
+  toDbPackageType,
+  type ServicePackageKey,
+  type SessionFormat,
+} from '@/lib/utils/service-meta';
+import { buildPreVisitReminderInserts } from '@/lib/wa/reminders';
 import { deliverBookingTicketWithFallback } from '@/lib/wa/ticket-delivery';
 
 export const dynamic = 'force-dynamic';
@@ -20,15 +26,30 @@ const BookAppointmentSchema = z.object({
   full_name: z.string().min(2, 'Nama lengkap minimal 2 karakter'),
   age: z.coerce.number().min(10, 'Usia minimal 10 tahun').max(100, 'Usia maksimal 100 tahun').optional().default(45),
   whatsapp: z.string().min(8, 'Nomor WhatsApp tidak valid'),
-  address: z.string().min(3, 'Alamat / kecamatan minimal 3 karakter'),
-  complaint_summary: z.string().min(2, 'Keluhan singkat wajib diisi'),
+  address: z.string().optional().default('Makassar'),
+  complaint_summary: z.string().optional().default('Asesmen langsung di klinik'),
   package_type: z
-    .enum(['SINGLE_150K', 'PACKAGE_3X_400K', 'SINGLE_SESSION', 'PACKAGE_3_SESSIONS'])
-    .transform((val) => {
-      if (val === 'SINGLE_SESSION') return 'SINGLE_150K' as const;
-      if (val === 'PACKAGE_3_SESSIONS') return 'PACKAGE_3X_400K' as const;
-      return val as 'SINGLE_150K' | 'PACKAGE_3X_400K';
-    }),
+    .enum([
+      'SINGLE_150K',
+      'PACKAGE_3X_400K',
+      'SINGLE_SESSION',
+      'PACKAGE_3_SESSIONS',
+      'HIPNOTERAPI_KONSULTASI',
+      'HIPNOTERAPI_LENGKAP',
+      'HIPNOTERAPI_PAKET_3',
+    ])
+    .optional()
+    .default('SINGLE_150K'),
+  service_key: z
+    .enum([
+      'SINGLE_150K',
+      'PACKAGE_3X_400K',
+      'HIPNOTERAPI_KONSULTASI',
+      'HIPNOTERAPI_LENGKAP',
+      'HIPNOTERAPI_PAKET_3',
+    ])
+    .optional(),
+  session_format: z.enum(['OFFLINE', 'ONLINE']).optional().default('OFFLINE'),
   slot_start: z.string().min(10, 'Waktu slot tidak valid'),
   disclaimer_accepted: z.boolean(),
   utm_source: z.string().optional().nullable(),
@@ -37,6 +58,22 @@ const BookAppointmentSchema = z.object({
   utm_content: z.string().optional().nullable(),
   fbclid: z.string().optional().nullable(),
 });
+
+function resolveServiceKey(
+  serviceKey?: ServicePackageKey,
+  packageType?: string
+): ServicePackageKey {
+  if (serviceKey && serviceKey in SERVICE_PACKAGE_CATALOG) {
+    return serviceKey;
+  }
+  if (packageType === 'PACKAGE_3_SESSIONS' || packageType === 'PACKAGE_3X_400K') {
+    return 'PACKAGE_3X_400K';
+  }
+  if (packageType && packageType in SERVICE_PACKAGE_CATALOG) {
+    return packageType as ServicePackageKey;
+  }
+  return 'SINGLE_150K';
+}
 
 export async function POST(request: Request) {
   try {
@@ -69,7 +106,17 @@ export async function POST(request: Request) {
     const normalizedPhone = phoneResult.normalized;
     const pinLast4 = phoneResult.pin_last4;
 
-    // 3. Calculate slot_end (60 minutes after slot_start)
+    const resolvedServiceKey = resolveServiceKey(payload.service_key, payload.package_type);
+    const serviceDef = SERVICE_PACKAGE_CATALOG[resolvedServiceKey];
+    const dbPackageType = toDbPackageType(resolvedServiceKey);
+    const resolvedFormat: SessionFormat =
+      serviceDef.category === 'HIPNOTERAPI' ? payload.session_format : 'OFFLINE';
+
+    const cleanAddress = (payload.address || '').trim() || 'Makassar';
+    const cleanComplaint = (payload.complaint_summary || '').trim() || 'Asesmen langsung di klinik';
+    const encodedNotes = encodeServiceNotes(cleanComplaint, resolvedServiceKey, resolvedFormat);
+
+    // 3. Calculate slot_end based on service duration
     const slotStartDate = new Date(payload.slot_start);
     if (isNaN(slotStartDate.getTime())) {
       return NextResponse.json(
@@ -78,7 +125,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const slotEndDate = new Date(slotStartDate.getTime() + 60 * 60 * 1000);
+    const durationMins = inferSlotDurationMinutes(slotStartDate, resolvedServiceKey);
+    const slotEndDate = new Date(slotStartDate.getTime() + durationMins * 60 * 1000);
     const slotEndParts = getWITAParts(slotEndDate);
     const slotEndIso = createWITAISOString(
       slotEndParts.year,
@@ -105,13 +153,12 @@ export async function POST(request: Request) {
       patientId = existingPatient.id;
       magicToken = existingPatient.magic_token;
 
-      // Update patient profile info
       await admin
         .from('patients')
         .update({
           full_name: payload.full_name,
           age: payload.age,
-          address: payload.address,
+          address: cleanAddress,
           pin_last4: pinLast4,
         })
         .eq('id', patientId);
@@ -124,7 +171,7 @@ export async function POST(request: Request) {
           full_name: payload.full_name,
           age: payload.age,
           whatsapp: normalizedPhone,
-          address: payload.address,
+          address: cleanAddress,
           magic_token: magicToken,
           pin_last4: pinLast4,
         })
@@ -177,10 +224,10 @@ export async function POST(request: Request) {
         lead_id: payload.lead_id || null,
         slot_start: payload.slot_start,
         slot_end: slotEndIso,
-        package_type: payload.package_type,
+        package_type: dbPackageType,
         status: 'BOOKED',
         amount_paid_idr: 0,
-        notes: payload.complaint_summary,
+        notes: encodedNotes,
         utm_source: utmSource,
         utm_medium: utmMedium,
         utm_campaign: utmCampaign,
@@ -191,8 +238,6 @@ export async function POST(request: Request) {
       .single();
 
     if (apptError) {
-      // Check PostgreSQL unique violation error code 23505
-      // (idx_unique_active_slot triggered when another patient booked the same slot)
       if (
         apptError.code === '23505' ||
         apptError.message?.includes('idx_unique_active_slot') ||
@@ -230,8 +275,10 @@ export async function POST(request: Request) {
         patientId,
         fullName: payload.full_name,
         slotStart: payload.slot_start,
-        packageType: payload.package_type,
-        notes: payload.complaint_summary,
+        serviceCategory: serviceDef.category,
+        sessionFormat: resolvedFormat,
+        packageType: dbPackageType,
+        notes: encodedNotes,
         nowMs,
         gmapsUrl,
         hasBookingTicket: true,
@@ -252,8 +299,9 @@ export async function POST(request: Request) {
       magicToken,
       pinLast4,
       slotStart: payload.slot_start,
-      serviceKey: payload.package_type,
-      notes: payload.complaint_summary,
+      serviceKey: resolvedServiceKey,
+      sessionFormat: resolvedFormat,
+      notes: encodedNotes,
       sendWaNotification: true,
     });
 
@@ -265,13 +313,18 @@ export async function POST(request: Request) {
           patient_id: patientId,
           full_name: payload.full_name,
           whatsapp: normalizedPhone,
-          package_type: payload.package_type,
+          package_type: dbPackageType,
+          service_key: resolvedServiceKey,
+          service_label: serviceDef.label,
+          service_category: serviceDef.category,
+          session_format: resolvedFormat,
+          price_idr: serviceDef.priceIdr,
+          duration_minutes: durationMins,
           slot_start: payload.slot_start,
           slot_end: slotEndIso,
           time_formatted: formattedDateTime,
           magic_token: magicToken,
           pin_last4: pinLast4,
-          intake_url: `/intake/${magicToken}`,
           location: 'Jl. Batua Raya 10B No. 9, Makassar',
         },
         wa_delivery: {

@@ -1,66 +1,190 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import TriageQuiz from '@/components/funnel/TriageQuiz';
-import TriageResult, { type TriageAnalysisData } from '@/components/funnel/TriageResult';
+import { useState, useEffect, useRef } from 'react';
+import {
+  Shield,
+  MapPin,
+  Clock,
+  Activity,
+  Brain,
+  CheckCircle2,
+  ChevronDown,
+  MessageCircle,
+  Calendar,
+  ExternalLink,
+  Award,
+  FileCheck2,
+  Sparkles,
+  HeartHandshake,
+  Video,
+  ArrowRight,
+  AlertTriangle,
+} from 'lucide-react';
 import SlotBookingForm, { type BookingSuccessData } from '@/components/funnel/SlotBookingForm';
 import BookingSuccessTicket from '@/components/funnel/BookingSuccessTicket';
 import StickyMobileActionBar from '@/components/funnel/StickyMobileActionBar';
-import type { TriageInput } from '@/lib/triage/rules';
-import { Shield, MapPin, Phone, Clock, Activity, CheckCircle, ChevronRight, HelpCircle, MessageCircle, HeartHandshake, Sparkles, AlertTriangle } from 'lucide-react';
-import { captureAndStoreUTM, getStoredUTM, type UTMParams } from '@/lib/utils/utm';
+import { captureAndStoreUTM, getStoredUTM } from '@/lib/utils/utm';
 import { trackPixelEvent } from '@/lib/utils/meta-pixel';
-import {
-  buildClinicWaUrl,
-  CLINIC_WA_DISPLAY,
-} from '@/lib/config/clinic';
+import { buildClinicWaUrl, CLINIC_WA_DISPLAY } from '@/lib/config/clinic';
+import type { ServicePackageKey, SessionFormat } from '@/lib/utils/service-meta';
 
-type FunnelStep = 'FAST_TRACK' | 'FULL_QUIZ' | 'ANALYSIS' | 'BOOKING' | 'SUCCESS';
-
-const QUICK_COMPLAINTS = [
+const PHYSICAL_COMPLAINTS = [
   {
-    id: 'saraf_pinggang',
-    title: 'Kebas, Kesemutan & Pinggang / Saraf Kejepit',
-    desc: 'Nyeri pinggang menjalar ke paha/kaki, telapak tebal, kebas, atau kesemutan.',
-    category: 'Kebas / Kesemutan Kaki-Tangan',
-    badge: 'Paling Sering Dikeluhkan',
+    title: 'Pinggang Kaku & Saraf Kejepit Menjalar ke Kaki',
+    desc: 'Rasa ngilu, tertarik, atau menusuk dari pinggang bawah hingga bokong, paha, dan betis — terutama saat duduk lama, bangun tidur, atau ruku\'.',
+    prefill: 'Pinggang / Saraf Kejepit',
   },
   {
-    id: 'tensi_gula_gerd',
-    title: 'Tensi Tinggi, Gula Darah, Dada Begah / GERD',
-    desc: 'Sirkulasi tersumbat, perut kembung, dada berdebar, cemas & susah rileks.',
-    category: 'GERD / Asam Lambung / Cemas',
-    badge: 'Regulasi Saraf Otonom',
+    title: 'Leher, Bahu Berat & Sakit Kepala / Migrain',
+    desc: 'Tengkuk terasa keras dan kaku, pundak berat menahan beban kerja/layar HP, hingga kepala sering pusing atau berdenyut.',
+    prefill: 'Leher / Bahu Kaku',
   },
   {
-    id: 'leher_kronis',
-    title: 'Leher, Pundak Kaku & Keluhan Menahun Lainnya',
-    desc: 'Tengkuk tegang, kepala sering pusing/migrain, tidur tidak nyenyak, atau sendi kaku.',
-    category: 'Leher / Pundak / Migrain',
-    badge: 'Penguraian Ketegangan',
+    title: 'Tangan atau Kaki Kebas & Kesemutan',
+    desc: 'Jari-jari tangan atau telapak kaki terasa tebal, kesemutan berulang, dingin, atau aliran darah terasa kurang lancar.',
+    prefill: 'Kebas / Kesemutan',
+  },
+  {
+    title: 'Pegal Menahun & Rentang Gerak Terbatas',
+    desc: 'Badan terasa cepat kaku walau sudah pijat biasa, bahu sulit diangkat tinggi, atau pinggang terasa berat setelah beraktivitas.',
+    prefill: 'Pinggang / Saraf Kejepit',
+  },
+  {
+    title: 'Pendampingan Relaksasi Vaskular (Tensi & Gula)',
+    desc: 'Pendampingan terapi relaksasi saraf otonom & pola hidup terukur untuk membantu tubuh lebih tenang dan sirkulasi lebih nyaman (tetap berdampingan dengan obat medis).',
+    prefill: 'Tensi / Gula Darah',
+  },
+];
+
+const PSYCHOSOMATIC_COMPLAINTS = [
+  {
+    title: 'Asam Lambung / GERD Sering Kambuh Saat Stres',
+    desc: 'Ulu hati begah, dada terasa panas atau mengganjal, dan mual yang mudah muncul kembali setiap kali pikiran sedang penuh.',
+    prefill: 'Lambung / Cemas / Tidur',
+  },
+  {
+    title: 'Cemas Berlebih & Dada Terasa Sesak / Berdebar',
+    desc: 'Pikiran mudah khawatir, napas terasa pendek, jantung berdebar tanpa sebab fisik berat, dan tubuh sulit benar-benar rileks.',
+    prefill: 'Lambung / Cemas / Tidur',
+  },
+  {
+    title: 'Sulit Tidur / Insomnia Menahun',
+    desc: 'Mata sulit terpejam meski badan lelah, sering terbangun dini hari, atau bangun pagi dengan tubuh tetap terasa capek.',
+    prefill: 'Lambung / Cemas / Tidur',
+  },
+  {
+    title: 'Beban Pikiran, Kelelahan Emosi & Trauma',
+    desc: 'Merasa terbebani oleh pengalaman masa lalu, tekanan kerja/keluarga, atau kebiasaan bawah sadar yang ingin ditata ulang dengan tenang.',
+    prefill: 'Lambung / Cemas / Tidur',
+  },
+];
+
+const CLINIC_FLOW_STEPS = [
+  {
+    step: '01',
+    title: 'Datang Sesuai Jam Tanpa Antre Panjang',
+    desc: 'Sistem jadwal privat 1 pasien per sesi membuat Anda langsung masuk ruang terapi sesuai jam WITA yang dipilih.',
+  },
+  {
+    step: '02',
+    title: 'Asesmen Singkat Langsung di Klinik',
+    desc: 'Tidak perlu isi formulir rumit di HP. Praktisi langsung mengecek keluhan, tensi, obat rutin, dan palpasi titik tegang di tempat.',
+  },
+  {
+    step: '03',
+    title: 'Sesi Terapi Terukur Sesuai Toleransi Tubuh',
+    desc: 'Penekanan totok saraf atau sesi hipnoterapi dilakukan bertahap, tenang, higienis, tanpa hentakan ekstrem yang menakutkan.',
+  },
+  {
+    step: '04',
+    title: 'Pulang Membawa Peta Pemulihan 7 Hari Personal',
+    desc: 'Anda pulang membawa panduan peregangan, pola makan lokal Makassar, herbal aman obat, serta latihan napas khusus kondisi tubuh Anda.',
+  },
+];
+
+const FAQ_ITEMS = [
+  {
+    q: 'Apakah sakit saat ditotok?',
+    a: 'Tekanan totok saraf di Ruang Pulih Makassar selalu disesuaikan dengan ambang nyaman tubuh Anda (skala nyaman 4–6 dari 10). Area otot yang sangat kaku mungkin terasa linu hangat sesaat lalu melonggar. Kami tidak melakukan teknik hentakan ekstrem atau paksaan yang menyakitkan.',
+  },
+  {
+    q: 'Berapa kali sesi sampai terasa perubahan?',
+    a: 'Banyak pasien merasakan tubuh lebih ringan, lentur, atau tidur lebih nyenyak sejak sesi pertama. Namun untuk keluhan yang sudah menahun, pemulihan yang baik berjalan bertahap — umumnya direkomendasikan 3 sesi terprogram disertai penerapan Peta Pemulihan 7 Hari di rumah. Hasil setiap individu berbeda-beda sesuai kondisi tubuh dan usia.',
+  },
+  {
+    q: 'Apakah harus berhenti obat resep tenaga medis?',
+    a: 'TIDAK. Kami justru melarang keras pasien menghentikan atau mengubah dosis obat rutin (seperti obat tensi, gula darah, atau pengencer darah) secara sepihak tanpa persetujuan tenaga medis yang meresepkan. Terapi kami bersifat pendamping komplementer yang aman dan diselaraskan dengan riwayat obat Anda.',
+  },
+  {
+    q: 'Apakah menerima BPJS?',
+    a: 'Saat ini Ruang Pulih Makassar adalah layanan terapi komplementer mandiri (privat) dan belum bekerja sama dengan BPJS Kesehatan. Seluruh tarif kami tampilkan secara transparan di awal mulai Rp 150.000 tanpa biaya tersembunyi.',
+  },
+  {
+    q: 'Bisa panggilan ke rumah (home visit)?',
+    a: 'Untuk menjaga kualitas ruangan yang tenang, peralatan steril, dan fokus penanganan, layanan Totok Saraf dilakukan langsung di klinik kami di Jl. Batua Raya 10B No. 9, Makassar. Khusus layanan Konseling & Hipnoterapi Klinis tersedia pilihan tatap muka di klinik maupun Online via Video Call.',
+  },
+  {
+    q: 'Apa persiapan sebelum datang ke klinik?',
+    a: 'Sangat sederhana: kenakan pakaian longgar dan nyaman (kaos & celana training), hindari makan terlalu berat 1 jam sebelum sesi (dan hindari kafein berlebih 2 jam sebelum sesi hipnoterapi), serta hadir 10 menit lebih awal. Anda tidak perlu mengisi formulir medis di HP.',
+  },
+  {
+    q: 'Bagaimana jika ingin ubah jadwal?',
+    a: 'Jika berhalangan hadir atau ingin memajukan/menggeser jam, cukup balas pesan tiket WhatsApp kami atau chat ke Admin Ruang Pulih Makassar minimal beberapa jam sebelum sesi agar slot Anda bisa segera kami bantu jadwalkan ulang tanpa biaya tambahan.',
+  },
+  {
+    q: 'Apakah Hipnoterapi membuat hilang kesadaran atau dikendalikan?',
+    a: 'Sama sekali tidak. Hipnoterapi Klinis di Ruang Pulih Makassar dilakukan dalam kondisi 100% sadar penuh, rileks, nyaman, dan sepenuhnya dalam kendali Anda. Anda tetap mendengar setiap panduan, bisa berbicara, dan tidak mungkin dipaksa melakukan atau mengatakan hal di luar keinginan Anda.',
   },
 ];
 
 export default function Home() {
-  const [step, setStep] = useState<FunnelStep>('FAST_TRACK');
-  const [isLoadingAnalysis, setIsLoadingAnalysis] = useState(false);
+  const [complaintTab, setComplaintTab] = useState<'FISIK' | 'PIKIRAN'>('FISIK');
+  const [selectedServiceKey, setSelectedServiceKey] = useState<ServicePackageKey>('SINGLE_150K');
+  const [selectedSessionFormat, setSelectedSessionFormat] = useState<SessionFormat>('OFFLINE');
+  const [selectedComplaintPrefill, setSelectedComplaintPrefill] = useState<string>('');
+  const [bookingResult, setBookingResult] = useState<BookingSuccessData | null>(null);
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [isBookingInView, setIsBookingInView] = useState(false);
 
-  // Capture UTM parameters upon landing
+  const bookingSectionRef = useRef<HTMLElement | null>(null);
+
+  const gmapsUrl =
+    process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
+    process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
+    'https://maps.google.com/?q=Ruang+Pulih+Makassar';
+
+  // 1. Capture UTM parameters upon landing
   useEffect(() => {
     captureAndStoreUTM();
   }, []);
 
-  // Funnel State
-  const [triageAnswers, setTriageAnswers] = useState<TriageInput | null>(null);
-  const [analysisResult, setAnalysisResult] = useState<TriageAnalysisData | null>(null);
-  const [leadId, setLeadId] = useState<string | null>(null);
-  const [selectedPackage, setSelectedPackage] = useState<'SINGLE_150K' | 'PACKAGE_3X_400K'>('SINGLE_150K');
-  const [bookingResult, setBookingResult] = useState<BookingSuccessData | null>(null);
-  const [selectedComplaintLabel, setSelectedComplaintLabel] = useState<string>('');
+  // 2. Auto-hide sticky mobile CTA when user is already inside #booking
+  useEffect(() => {
+    const target = bookingSectionRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
 
-  // 1-Tap Fast Track Complaint Selection (High-Conversion Mobile)
-  const handleQuickComplaintSelect = async (complaintCategory: string, complaintTitle: string) => {
-    // 1. Fire ViewContent event on explicit user action
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsBookingInView(entry.isIntersecting);
+      },
+      { threshold: 0.15 }
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+
+  const scrollToBooking = () => {
+    const el = document.getElementById('booking');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleSelectPackageFromMenu = (
+    key: ServicePackageKey,
+    format: SessionFormat = 'OFFLINE'
+  ) => {
     trackPixelEvent(
       'ViewContent',
       {
@@ -69,464 +193,759 @@ export default function Home() {
       },
       'viewcontent_triage_quiz'
     );
+    setBookingResult(null);
+    setSelectedServiceKey(key);
+    setSelectedSessionFormat(format);
+    scrollToBooking();
+  };
 
-    setSelectedComplaintLabel(complaintTitle);
-    const answers: TriageInput = {
-      complaint_category: complaintCategory,
-      duration: '1 – 6 bulan',
-      prior_treatments: ['Belum pernah ditangani'],
-      disrupted_activity: 'Kerja / duduk lama tersiksa',
-      readiness_choice: 'Siap datang ke klinik & ikut proses bertahap',
-    };
-    setTriageAnswers(answers);
-    setSelectedPackage('SINGLE_150K');
-    setStep('BOOKING');
-
-    // Asynchronously register lead into DB with UTM tracking
-    try {
-      const utm = getStoredUTM();
-      const res = await fetch('/api/triage/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          complaint_category: answers.complaint_category,
-          duration: answers.duration,
-          prior_treatments: answers.prior_treatments,
-          disrupted_activity: answers.disrupted_activity,
-          readiness_choice: answers.readiness_choice,
-          utm_source: utm.utm_source,
-          utm_medium: utm.utm_medium,
-          utm_campaign: utm.utm_campaign,
-          utm_content: utm.utm_content,
-          fbclid: utm.fbclid,
-        }),
-      });
-      const data = await res.json();
-      if (data.lead_id) {
-        setLeadId(data.lead_id);
-      }
-      if (data.analysis) {
-        setAnalysisResult(data.analysis);
-      }
-    } catch (err) {
-      console.warn('[Funnel] Fast-track background triage notice:', err);
+  const handleSelectComplaintCard = (prefill: string, serviceKey: ServicePackageKey) => {
+    trackPixelEvent(
+      'ViewContent',
+      {
+        content_name: 'triage_quiz',
+        content_category: 'consultation_quiz',
+      },
+      'viewcontent_triage_quiz'
+    );
+    setBookingResult(null);
+    setSelectedComplaintPrefill(prefill);
+    setSelectedServiceKey(serviceKey);
+    if (serviceKey === 'SINGLE_150K' || serviceKey === 'PACKAGE_3X_400K') {
+      setSelectedSessionFormat('OFFLINE');
     }
+    scrollToBooking();
   };
 
-  // Handle Full Quiz Completion -> call /api/triage/analyze
-  const handleQuizComplete = async (answers: TriageInput, utm: UTMParams) => {
-    setTriageAnswers(answers);
-    setSelectedComplaintLabel(answers.complaint_category);
-    setIsLoadingAnalysis(true);
-
-    try {
-      const res = await fetch('/api/triage/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          complaint_category: answers.complaint_category,
-          duration: answers.duration,
-          prior_treatments: answers.prior_treatments,
-          disrupted_activity: answers.disrupted_activity,
-          readiness_choice: answers.readiness_choice,
-          utm_source: utm.utm_source,
-          utm_medium: utm.utm_medium,
-          utm_campaign: utm.utm_campaign,
-          utm_content: utm.utm_content,
-          fbclid: utm.fbclid,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal menganalisa keluhan');
-      }
-
-      setLeadId(data.lead_id || null);
-      setAnalysisResult(data.analysis);
-      setSelectedPackage(data.analysis.suggested_package || 'SINGLE_150K');
-      setStep('ANALYSIS');
-    } catch (err) {
-      console.error('[Funnel] Analysis error:', err);
-      setStep('ANALYSIS');
-    } finally {
-      setIsLoadingAnalysis(false);
-    }
+  const handleWhatsAppInquiry = (contextLabel = 'konsultasi_awal') => {
+    trackPixelEvent('Lead', { content_name: 'wa_express_web' }, 'lead_wa_express');
+    const utm = getStoredUTM();
+    const refCode = utm.utm_content || utm.utm_campaign || utm.utm_source || 'web_direct';
+    const msg = `Halo Admin Ruang Pulih Makassar, saya melihat informasi di website (${contextLabel}) dan ingin bertanya / mendaftar jadwal terapi.\n\n[Sumber: Website | Ref: ${refCode}]`;
+    window.open(buildClinicWaUrl(msg), '_blank', 'noopener,noreferrer');
   };
 
-  // Handle Proceed to Booking from Analysis
-  const handleProceedToBooking = (pkg: 'SINGLE_150K' | 'PACKAGE_3X_400K') => {
-    setSelectedPackage(pkg);
-    setStep('BOOKING');
-  };
-
-  // Handle Booking Success
   const handleBookingSuccess = (booking: BookingSuccessData) => {
     setBookingResult(booking);
-    setStep('SUCCESS');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  // Scroll to booking flow from Sticky CTA
-  const scrollToBookingFlow = () => {
-    if (step === 'FAST_TRACK') {
-      const el = document.getElementById('fast-track-section');
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth' });
-        return;
-      }
-    } else if (step === 'FULL_QUIZ') {
-      setStep('FAST_TRACK');
-    }
-    const target = document.getElementById('booking-container');
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth' });
-    }
+    setTimeout(() => {
+      const el = document.getElementById('booking');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-klinik-bg text-klinik-text pb-20 md:pb-8">
-      {/* Top Clinic Branding Bar */}
-      <header className="sticky top-0 z-40 border-b border-klinik-border bg-white/95 py-3 shadow-xs backdrop-blur-md">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4">
+    <div className="flex min-h-screen flex-col bg-klinik-bg text-klinik-text pb-24 md:pb-0">
+      {/* =================================================================== */}
+      {/* 1. HEADER RINGKAS                                                   */}
+      {/* =================================================================== */}
+      <header className="sticky top-0 z-40 border-b border-klinik-border bg-white/95 backdrop-blur-md shadow-2xs">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-klinik-primary text-white shadow-xs">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-klinik-primary text-white shadow-xs">
               <Shield className="h-5 w-5 text-klinik-gold" />
             </div>
             <div>
-              <span className="block text-sm font-black tracking-tight text-klinik-primary">
-                RUANG PULIH MAKASSAR
+              <span className="block text-sm sm:text-base font-black tracking-tight text-klinik-primary leading-tight">
+                Ruang Pulih Makassar
               </span>
-              <span className="block text-[10px] font-medium text-klinik-muted">
-                Totok Saraf & Terapi Holistik Fungsional
+              <span className="block text-[11px] sm:text-xs font-medium text-klinik-muted">
+                Totok Saraf & Terapi Holistik Fungsional • 10.00–20.00 WITA
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-4 text-xs font-semibold text-klinik-muted">
-            <span className="hidden sm:flex items-center gap-1">
-              <MapPin className="h-3.5 w-3.5 text-klinik-gold" />
-              Jl. Batua Raya 10B No. 9
-            </span>
-            <a
-              href={buildClinicWaUrl()}
-              onClick={(e) => {
-                e.preventDefault();
-                trackPixelEvent(
-                  'Lead',
-                  { content_name: 'wa_express_web' },
-                  'lead_wa_express'
-                );
-                const utm = getStoredUTM();
-                const refCode = utm.utm_content || utm.utm_campaign || utm.utm_source || 'web_direct';
-                const msg = `Halo Admin Ruang Pulih, saya melihat info dari Website Ruang Pulih Makassar dan ingin tanya/daftar sesi Totok Saraf.\n\n[Sumber: Website | Ref: ${refCode}]`;
-                window.open(buildClinicWaUrl(msg), '_blank', 'noopener,noreferrer');
-              }}
-              className="flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-white font-bold text-xs sm:text-sm shadow-sm hover:bg-emerald-700 active:scale-95 transition"
+          <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => handleWhatsAppInquiry('header_wa')}
+              className="hidden sm:inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100 transition"
             >
-              <MessageCircle className="h-4 w-4 fill-current shrink-0" />
-              <span className="hidden sm:inline">Chat WA Admin • {CLINIC_WA_DISPLAY}</span>
-              <span className="sm:hidden">Chat WA Admin</span>
-            </a>
+              <MessageCircle className="h-4 w-4 text-emerald-600" />
+              <span>{CLINIC_WA_DISPLAY}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                trackPixelEvent(
+                  'ViewContent',
+                  { content_name: 'triage_quiz', content_category: 'consultation_quiz' },
+                  'viewcontent_triage_quiz'
+                );
+                scrollToBooking();
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-klinik-primary px-4 text-sm font-extrabold text-white shadow-sm hover:bg-klinik-primaryLight active:scale-95 transition"
+            >
+              <Calendar className="h-4 w-4 text-klinik-gold" />
+              <span>Pilih Jadwal</span>
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Main Funnel Container */}
-      <main className="flex-1 px-4 py-5 sm:py-8 md:py-10">
-        <div id="booking-container" className="mx-auto max-w-2xl">
-          {/* STEP 1: FAST TRACK (ABOVE THE FOLD CLARITY & 1-TAP COMPLAINT) */}
-          {step === 'FAST_TRACK' && (
-            <div className="space-y-6">
-              {/* 1. Above The Fold Clarity Hero */}
-              <section className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs sm:p-7">
-                <div className="text-center max-w-xl mx-auto">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-klinik-primary/10 px-3.5 py-1 text-xs font-black tracking-wide text-klinik-primary uppercase">
-                    <Shield className="h-3.5 w-3.5 text-klinik-gold" />
-                    <span>Terapi Privat 1-on-1 di Makassar</span>
-                  </span>
+      <main className="flex-1">
+        {/* =================================================================== */}
+        {/* 2. HERO SECTION BERBASIS KELUHAN NYATA & KEPERCAYAAN LOKAL          */}
+        {/* =================================================================== */}
+        <section className="border-b border-klinik-border bg-gradient-to-b from-white via-[#F6F9F7] to-klinik-bg px-4 pt-8 pb-10 sm:px-6 sm:pt-12 sm:pb-14">
+          <div className="mx-auto max-w-5xl space-y-7">
+            <div className="mx-auto max-w-3xl text-center space-y-4">
+              <span className="inline-flex items-center gap-2 rounded-full border border-klinik-gold/40 bg-amber-50/80 px-4 py-1.5 text-xs sm:text-sm font-extrabold text-klinik-primary">
+                <MapPin className="h-4 w-4 text-klinik-gold shrink-0" />
+                <span>Klinik Terapi Privat 1-on-1 • Jl. Batua Raya 10B No. 9, Makassar</span>
+              </span>
 
-                  <h1 className="mt-3 text-2xl font-black text-klinik-primary sm:text-3xl leading-snug">
-                    Ikhtiar Pemulihan Saraf Kejepit, Kebas & Ketegangan Tubuh
-                  </h1>
+              <h1 className="text-3xl sm:text-4xl md:text-[42px] font-black text-klinik-primary leading-[1.18] tracking-tight">
+                Ikhtiar Pemulihan Saraf Kejepit, Pinggang Kaku, Kebas &amp; Beban Psikosomatis
+              </h1>
 
-                  <p className="mt-2 text-sm sm:text-base leading-relaxed text-gray-700">
-                    Kombinasi totok saraf terarah dan pemulihan sirkulasi alami. 1 pasien per sesi, tenang, higienis, dan tidak terburu-buru.
-                  </p>
-                </div>
+              <p className="text-base sm:text-lg leading-relaxed text-gray-700 max-w-2xl mx-auto">
+                Pendekatan terarah <strong>Totok Saraf, Akupresur &amp; Hipnoterapi Klinis</strong>{' '}
+                tanpa obat keras dan tanpa operasi — membantu meredakan ketegangan saraf, mendampingi
+                relaksasi tensi &amp; gula darah, hingga menenangkan lambung/GERD dan sulit tidur secara
+                bertahap.
+              </p>
 
-                {/* 3 Kotak Transparansi Instan (Tarif, Lokasi, 3 Sesi Privat) */}
-                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  {/* Tarif Terbuka */}
-                  <div className="flex items-start gap-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-3.5">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white font-black text-sm">
-                      Rp
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
-                        Tarif Terbuka
-                      </div>
-                      <div className="text-base sm:text-lg font-black text-klinik-primary">
-                        Rp 150.000 <span className="text-xs font-normal text-gray-500">/ 60 mnt</span>
-                      </div>
-                      <div className="text-[11px] text-gray-600">
-                        Paket 3 Sesi: Rp 400.000
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Lokasi Praktik */}
-                  <div className="flex items-start gap-3 rounded-xl border border-amber-100 bg-amber-50/70 p-3.5">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-600 text-white">
-                      <MapPin className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
-                        Lokasi Klinik
-                      </div>
-                      <div className="text-sm sm:text-base font-extrabold text-klinik-primary leading-tight mt-0.5">
-                        Jl. Batua Raya 10B No. 9
-                      </div>
-                      <div className="text-[11px] text-gray-600">
-                        Makassar (Panakkukang/Batua)
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 3 Sesi Privat Harian */}
-                  <div className="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50/70 p-3.5">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
-                      <Clock className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-blue-900">
-                        3 Sesi Privat (WITA)
-                      </div>
-                      <div className="text-sm sm:text-base font-extrabold text-klinik-primary mt-0.5">
-                        10.00 • 16.00 • 19.00
-                      </div>
-                      <div className="text-[11px] text-gray-600">
-                        Pagi, Sore & Malam
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Blok Edukasi Bahasa Awam (3 Kartu Ringkas) */}
-                <div className="mt-6 border-t border-gray-100 pt-6">
-                  <div className="text-center mb-4">
-                    <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 uppercase tracking-wider">
-                      Mengenal Layanan Kami
-                    </span>
-                    <h3 className="mt-1.5 text-lg sm:text-xl font-bold text-klinik-primary">
-                      Panduan Pemulihan Bertahap & Nyaman
-                    </h3>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                    {/* Kartu 1: Apa Itu Totok Saraf? */}
-                    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-2xs hover:border-klinik-gold/60 transition">
-                      <div className="flex items-center gap-2 mb-2 text-klinik-primary font-bold text-sm sm:text-base">
-                        <Activity className="h-4 w-4 text-emerald-600 shrink-0" />
-                        <h4>Apa Itu Totok Saraf?</h4>
-                      </div>
-                      <p className="text-xs sm:text-[13px] leading-relaxed text-gray-600">
-                        Bayangkan jalur saraf dan pembuluh darah seperti selang air di dalam tubuh. Saat otot menegang bertahun-tahun, alirannya tersendat—memicu kebas, pinggang kaku, tengkuk berat, hingga badan mudah lemas. Totok Saraf menggunakan penekanan terarah pada titik simpul saraf (tanpa obat kimia & tanpa jarum) untuk membantu melonggarkan sumbatan agar aliran darah, oksigen, dan sinyal saraf kembali lancar.
-                      </p>
-                    </div>
-
-                    {/* Kartu 2: Cari Akar Masalah (Holistik Fungsional) */}
-                    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-2xs hover:border-klinik-gold/60 transition">
-                      <div className="flex items-center gap-2 mb-2 text-klinik-primary font-bold text-sm sm:text-base">
-                        <Sparkles className="h-4 w-4 text-amber-600 shrink-0" />
-                        <h4>Cari Akar Masalah</h4>
-                      </div>
-                      <p className="text-xs sm:text-[13px] leading-relaxed text-gray-600">
-                        Pijat biasa sering hanya lega sebentar lalu kambuh lagi. Kami memadukan Totok Saraf dengan pendekatan Holistik Fungsional: mengevaluasi pola makan, kualitas tidur, beban pikiran, dan kebiasaan harian Anda untuk menemukan akar pemicu keluhan, lalu menyusun Panduan Pemulihan Lengkap yang terarah untuk dijalankan di rumah.
-                      </p>
-                    </div>
-
-                    {/* Kartu 3: Kenapa Layak Anda Coba? */}
-                    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-2xs hover:border-klinik-gold/60 transition">
-                      <div className="flex items-center gap-2 mb-2 text-klinik-primary font-bold text-sm sm:text-base">
-                        <HeartHandshake className="h-4 w-4 text-blue-600 shrink-0" />
-                        <h4>Kenapa Layak Anda Coba?</h4>
-                      </div>
-                      <p className="text-xs sm:text-[13px] leading-relaxed text-gray-600">
-                        Setiap sesi berlangsung penuh 60 menit privat (1 pasien, 1 terapis)—tenang, higienis, tidak terburu-buru. Anda tidak hanya diterapi fisik, tetapi pulang membawa kejelasan langkah perbaikan tubuh secara terarah.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Kotak Disclaimer Jujur */}
-                <div className="mt-5 rounded-2xl border-2 border-amber-300 bg-amber-50/80 p-4 sm:p-5 text-amber-950 shadow-xs">
-                  <div className="flex items-start gap-3">
-                    <AlertTriangle className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <h4 className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-900">
-                        Catatan Jujur Sebelum Mendaftar:
-                      </h4>
-                      <p className="text-xs sm:text-[13px] leading-relaxed text-amber-900">
-                        Layanan ini adalah ikhtiar terapi komplementer (pendukung) oleh praktisi terapi holistik, bukan layanan rumah sakit. Tidak ada jaminan kesembuhan 100% karena kondisi tubuh, usia, dan respons setiap orang berbeda-beda. Pemulihan yang baik butuh proses bertahap—jika Anda mencari hasil instan sekali datang langsung sembuh, layanan ini bukan untuk Anda. Untuk kondisi darurat, tetap utamakan penanganan rumah sakit.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {/* 2. 1-Tap Keluhan Selector (Pangkas Friksi Formulir) */}
-              <section id="fast-track-section" className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs sm:p-7">
-                <div className="text-center max-w-xl mx-auto">
-                  <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 uppercase tracking-wider">
-                    Langkah 1: Cukup 1 Tap
-                  </span>
-                  <h2 className="mt-2 text-xl sm:text-2xl font-black text-klinik-primary">
-                    Pilih Keluhan Tubuh yang Paling Mengganggu
-                  </h2>
-                  <p className="mt-1 text-xs sm:text-sm text-klinik-muted">
-                    Ketuk salah satu pilihan di bawah untuk langsung membuka slot jam terapi yang masih kosong:
-                  </p>
-                </div>
-
-                <div className="mt-5 space-y-3">
-                  {QUICK_COMPLAINTS.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleQuickComplaintSelect(item.category, item.title)}
-                      className="group flex w-full items-start justify-between gap-3 rounded-2xl border-2 border-klinik-border bg-white p-4 text-left transition-all hover:border-klinik-primary hover:bg-emerald-50/40 active:scale-[0.99] shadow-xs"
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-klinik-primary/10 text-klinik-primary group-hover:bg-klinik-primary group-hover:text-white transition">
-                          <Activity className="h-5 w-5" />
-                        </div>
-                        <div>
-                          <div className="inline-block rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-gray-600 group-hover:bg-emerald-100 group-hover:text-emerald-800 transition">
-                            {item.badge}
-                          </div>
-                          <h3 className="mt-1 text-sm sm:text-base font-bold text-klinik-primary">
-                            {item.title}
-                          </h3>
-                          <p className="mt-0.5 text-xs text-klinik-muted leading-relaxed">
-                            {item.desc}
-                          </p>
-                        </div>
-                      </div>
-                      <ChevronRight className="h-5 w-5 shrink-0 text-gray-400 group-hover:text-klinik-primary group-hover:translate-x-0.5 transition mt-2" />
-                    </button>
-                  ))}
-                </div>
-
-                {/* Secondary Option: Skrining 5 Pertanyaan */}
-                <div className="mt-6 border-t border-gray-100 pt-4 text-center">
-                  <button
-                    type="button"
-                    onClick={() => setStep('FULL_QUIZ')}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-klinik-muted hover:text-klinik-primary transition"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5" />
-                    <span>Ingin skrining lengkap 5 pertanyaan? Klik di sini</span>
-                  </button>
-                </div>
-              </section>
-            </div>
-          )}
-
-          {/* STEP: FULL QUIZ (5 PERTANYAAN MENDALAM) */}
-          {step === 'FULL_QUIZ' && (
-            <div className="space-y-6">
-              <div className="flex items-center justify-between">
+              {/* Dual CTA */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setStep('FAST_TRACK')}
-                  className="text-xs text-klinik-primary underline hover:text-klinik-gold font-semibold"
+                  onClick={() => {
+                    trackPixelEvent(
+                      'ViewContent',
+                      { content_name: 'triage_quiz', content_category: 'consultation_quiz' },
+                      'viewcontent_triage_quiz'
+                    );
+                    scrollToBooking();
+                  }}
+                  className="inline-flex min-h-[56px] items-center justify-center gap-2 rounded-2xl bg-klinik-primary px-7 text-base sm:text-lg font-black text-white shadow-lg hover:bg-klinik-primaryLight active:scale-[0.99] transition"
                 >
-                  ← Kembali ke Pilih Cepat 1-Tap
+                  <Calendar className="h-5 w-5 text-klinik-gold shrink-0" />
+                  <span>Booking Jadwal Sekarang</span>
+                  <ArrowRight className="h-5 w-5 shrink-0" />
                 </button>
-                <span className="text-xs text-klinik-muted font-medium">
-                  Skrining Klinis Mandiri
-                </span>
+
+                <button
+                  type="button"
+                  onClick={() => handleWhatsAppInquiry('hero_cta')}
+                  className="inline-flex min-h-[56px] items-center justify-center gap-2 rounded-2xl border-2 border-emerald-600 bg-white px-6 text-base font-extrabold text-emerald-800 hover:bg-emerald-50 active:scale-[0.99] transition"
+                >
+                  <MessageCircle className="h-5 w-5 text-emerald-600 shrink-0" />
+                  <span>Tanya via WhatsApp</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Trust Strip (4 Poin Konkret) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-2">
+              <div className="flex items-start gap-3 rounded-2xl border border-klinik-border bg-white p-4 shadow-xs">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-klinik-gold">
+                  <MapPin className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-klinik-primary">Lokasi Jelas di Makassar</div>
+                  <p className="text-sm text-gray-600 mt-0.5 leading-snug">
+                    Jl. Batua Raya 10B No. 9, Panakkukang / Batua
+                  </p>
+                </div>
               </div>
 
-              <TriageQuiz
-                onComplete={handleQuizComplete}
-                isLoading={isLoadingAnalysis}
-              />
+              <div className="flex items-start gap-3 rounded-2xl border border-klinik-border bg-white p-4 shadow-xs">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 font-black text-sm">
+                  Rp
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-klinik-primary">Tarif Transparan di Depan</div>
+                  <p className="text-sm text-gray-600 mt-0.5 leading-snug">
+                    Mulai Rp 150.000/sesi • Bayar saat datang
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-2xl border border-klinik-border bg-white p-4 shadow-xs">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-klinik-primary/10 text-klinik-primary">
+                  <Award className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-klinik-primary">Praktisi Bersertifikat</div>
+                  <p className="text-sm text-gray-600 mt-0.5 leading-snug">
+                    Ahmad Jawahir Zain, CHt (Privat 1-on-1)
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-xs">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                  <FileCheck2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-extrabold text-klinik-primary">Tanpa Formulir Panjang di HP</div>
+                  <p className="text-sm text-gray-700 mt-0.5 leading-snug">
+                    Pemeriksaan &amp; keluhan langsung didata di klinik
+                  </p>
+                </div>
+              </div>
             </div>
-          )}
+          </div>
+        </section>
 
-          {/* STEP: ANALYSIS RESULT */}
-          {step === 'ANALYSIS' && analysisResult && (
-            <TriageResult
-              analysis={analysisResult}
-              onProceedToBooking={handleProceedToBooking}
-            />
-          )}
+        {/* =================================================================== */}
+        {/* 3. APAKAH INI YANG SEDANG ANDA RASAKAN? (2 TAB JELAS)               */}
+        {/* =================================================================== */}
+        <section className="px-4 py-12 sm:px-6 sm:py-16">
+          <div className="mx-auto max-w-5xl space-y-7">
+            <div className="text-center max-w-2xl mx-auto space-y-2">
+              <span className="inline-block rounded-full bg-emerald-100 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+                Kenali Sinyal Tubuh Anda
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black text-klinik-primary">
+                Apakah Ini yang Sedang Anda Rasakan?
+              </h2>
+              <p className="text-[15px] sm:text-base text-gray-600">
+                Pilih kategori keluhan Anda untuk melihat bagaimana Ruang Pulih Makassar mendampingi proses pemulihan Anda.
+              </p>
+            </div>
 
-          {/* STEP: BOOKING FORM (PILIH TANGGAL & 3 SLOT JAM KOSONG) */}
-          {step === 'BOOKING' && (
-            <div className="space-y-4">
-              {selectedComplaintLabel && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs text-emerald-950 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle className="h-4 w-4 text-emerald-600 shrink-0" />
-                    <div>
-                      <span className="text-emerald-700 font-semibold">Keluhan Terpilih: </span>
-                      <strong>{selectedComplaintLabel}</strong>
+            {/* 2 Clear Tabs */}
+            <div className="mx-auto max-w-xl grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-2xl border border-klinik-border bg-white p-2 shadow-xs">
+              <button
+                type="button"
+                onClick={() => setComplaintTab('FISIK')}
+                className={`flex min-h-[52px] items-center justify-center gap-2 rounded-xl px-4 text-sm sm:text-[15px] font-extrabold transition ${
+                  complaintTab === 'FISIK'
+                    ? 'bg-klinik-primary text-white shadow-sm'
+                    : 'text-gray-700 hover:bg-gray-50'
+                }`}
+              >
+                <Activity className="h-5 w-5 shrink-0 text-klinik-gold" />
+                <span>Keluhan Fisik &amp; Saraf</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setComplaintTab('PIKIRAN')}
+                className={`flex min-h-[52px] items-center justify-center gap-2 rounded-xl px-4 text-sm sm:text-[15px] font-extrabold transition ${
+                  complaintTab === 'PIKIRAN'
+                    ? 'bg-klinik-primary text-white shadow-sm'
+                    : 'text-gray-700 hover:bg-gray-50'
+                }`}
+              >
+                <Brain className="h-5 w-5 shrink-0 text-klinik-gold" />
+                <span>Pikiran &amp; Psikosomatis</span>
+              </button>
+            </div>
+
+            {/* Complaint Cards */}
+            {complaintTab === 'FISIK' ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {PHYSICAL_COMPLAINTS.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="flex flex-col justify-between rounded-2xl border border-klinik-border bg-white p-5 shadow-xs hover:border-klinik-primary/40 transition space-y-3"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-start gap-2.5">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <h3 className="text-base sm:text-lg font-extrabold text-klinik-primary leading-snug">
+                          {item.title}
+                        </h3>
+                      </div>
+                      <p className="text-[15px] text-gray-700 leading-relaxed pl-7">{item.desc}</p>
                     </div>
+                    <div className="pl-7 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectComplaintCard(item.prefill, 'SINGLE_150K')}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-extrabold text-klinik-primary hover:text-emerald-700"
+                      >
+                        <span>Pilih Jadwal Totok Saraf untuk Keluhan Ini</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {PSYCHOSOMATIC_COMPLAINTS.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="flex flex-col justify-between rounded-2xl border border-klinik-border bg-white p-5 shadow-xs hover:border-klinik-primary/40 transition space-y-3"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-start gap-2.5">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <h3 className="text-base sm:text-lg font-extrabold text-klinik-primary leading-snug">
+                          {item.title}
+                        </h3>
+                      </div>
+                      <p className="text-[15px] text-gray-700 leading-relaxed pl-7">{item.desc}</p>
+                    </div>
+                    <div className="pl-7 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectComplaintCard(item.prefill, 'HIPNOTERAPI_LENGKAP')}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-extrabold text-klinik-primary hover:text-emerald-700"
+                      >
+                        <span>Pilih Jadwal Hipnoterapi Klinis</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* =================================================================== */}
+        {/* 4. MENU LAYANAN & TARIF TRANSPARAN                                  */}
+        {/* =================================================================== */}
+        <section id="layanan" className="border-y border-klinik-border bg-white px-4 py-12 sm:px-6 sm:py-16">
+          <div className="mx-auto max-w-5xl space-y-10">
+            <div className="text-center max-w-2xl mx-auto space-y-2">
+              <span className="inline-block rounded-full bg-amber-100 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-amber-950">
+                Tarif Transparan di Depan • Tanpa Biaya Tersembunyi
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black text-klinik-primary">
+                Menu Layanan &amp; Pilihan Paket Pemulihan
+              </h2>
+              <p className="text-[15px] sm:text-base text-gray-600">
+                Ketuk <strong>&ldquo;Pilih Paket Ini&rdquo;</strong> untuk langsung mengunci jadwal tanpa bayar DP.
+              </p>
+            </div>
+
+            {/* A. TOTOK SARAF */}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-klinik-primary text-white">
+                    <Activity className="h-5 w-5 text-klinik-gold" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg sm:text-xl font-black text-klinik-primary">
+                      Layanan Totok Saraf &amp; Akupresur Terarah
+                    </h3>
+                    <p className="text-sm text-gray-600">
+                      Tatap muka privat 1-on-1 di Klinik Makassar (60 menit/sesi)
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {/* Totok 1 Sesi */}
+                <div className="flex flex-col justify-between rounded-3xl border-2 border-gray-200 bg-klinik-bg/50 p-6 space-y-5">
+                  <div className="space-y-3">
+                    <span className="inline-block rounded-full bg-white border border-gray-200 px-3 py-1 text-xs font-bold text-gray-700">
+                      Sesi Evaluasi &amp; Terapi Pertama
+                    </span>
+                    <h4 className="text-xl font-black text-klinik-primary">
+                      1 Sesi Awal (60 Menit)
+                    </h4>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-3xl font-black text-klinik-primary">Rp 150.000</span>
+                      <span className="text-sm font-semibold text-gray-500">/ 1× sesi</span>
+                    </div>
+                    <ul className="space-y-2.5 text-[15px] text-gray-700 pt-2">
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>Asesmen fisik, tensi &amp; palpasi titik tegang langsung di klinik</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>Totok saraf terarah &amp; akupresur sesuai keluhan utama</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>Pulang membawa <strong>Peta Pemulihan 7 Hari Personal</strong></span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPackageFromMenu('SINGLE_150K', 'OFFLINE')}
+                    className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-klinik-primary bg-white px-5 text-base font-extrabold text-klinik-primary hover:bg-klinik-primary hover:text-white transition active:scale-[0.99]"
+                  >
+                    <span>Pilih Paket Ini</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Totok 3 Sesi (Paling Populer) */}
+                <div className="relative flex flex-col justify-between rounded-3xl border-2 border-klinik-primary bg-gradient-to-b from-emerald-50/80 to-white p-6 shadow-md space-y-5">
+                  <span className="absolute -top-3.5 right-6 rounded-full bg-klinik-gold px-4 py-1 text-xs font-black uppercase tracking-wider text-white shadow-sm">
+                    Paling Populer • Hemat Rp 50.000
+                  </span>
+
+                  <div className="space-y-3">
+                    <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-900">
+                      Direkomendasikan untuk Keluhan Menahun
+                    </span>
+                    <h4 className="text-xl font-black text-klinik-primary">
+                      Paket 3 Sesi Pemulihan
+                    </h4>
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-3xl font-black text-klinik-primary">Rp 400.000</span>
+                      <span className="text-sm font-semibold text-gray-500 line-through">Rp 450.000</span>
+                    </div>
+                    <ul className="space-y-2.5 text-[15px] text-gray-800 pt-2">
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span><strong>3× sesi terapi 60 menit</strong> terprogram (pelepasan awal, koreksi akar &amp; penguncian)</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>Evaluasi progres skala nyeri, gerak &amp; tensi di setiap pertemuan</span>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span>Peta Pemulihan 7 Hari Personal + panduan makan lokal Makassar &amp; jadwal sesi 2–3 fleksibel</span>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPackageFromMenu('PACKAGE_3X_400K', 'OFFLINE')}
+                    className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-klinik-primary px-5 text-base font-black text-white shadow-md hover:bg-klinik-primaryLight transition active:scale-[0.99]"
+                  >
+                    <span>Pilih Paket Ini</span>
+                    <ArrowRight className="h-5 w-5 text-klinik-gold" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* B. HIPNOTERAPI KLINIS */}
+            <div className="space-y-4 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-800 text-white">
+                    <Brain className="h-5 w-5 text-klinik-gold" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg sm:text-xl font-black text-klinik-primary">
+                      Hipnoterapi Klinis &amp; Konseling Psikosomatis (CHt)
+                    </h3>
+                    <p className="text-sm text-gray-600 flex items-center gap-1.5">
+                      <Video className="h-4 w-4 text-emerald-700 shrink-0" />
+                      <span>Tersedia Tatap Muka di Klinik Makassar &amp; Online (Video Call) • 100% Sadar Penuh</span>
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Hipno Konsultasi */}
+                <div className="flex flex-col justify-between rounded-3xl border-2 border-gray-200 bg-klinik-bg/50 p-5 space-y-4">
+                  <div className="space-y-2.5">
+                    <h4 className="text-lg font-black text-klinik-primary">
+                      Sesi Konsultasi &amp; Pemetaan
+                    </h4>
+                    <div className="text-2xl font-black text-klinik-primary">Rp 300.000</div>
+                    <p className="text-[15px] text-gray-700 leading-relaxed">
+                      Durasi 90 menit konseling mendalam untuk memetakan akar stres, cemas, GERD psikosomatis, atau gangguan tidur Anda.
+                    </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setStep('FAST_TRACK')}
-                    className="text-[11px] text-klinik-primary font-bold underline shrink-0 ml-2"
+                    onClick={() => handleSelectPackageFromMenu('HIPNOTERAPI_KONSULTASI', 'OFFLINE')}
+                    className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl border-2 border-klinik-primary bg-white px-4 text-sm sm:text-[15px] font-extrabold text-klinik-primary hover:bg-klinik-primary hover:text-white transition"
                   >
-                    Ubah
+                    <span>Pilih Paket Ini</span>
+                    <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
-              )}
 
-              <SlotBookingForm
-                leadId={leadId}
-                packageType={selectedPackage}
-                initialComplaint={triageAnswers?.complaint_category || selectedComplaintLabel || ''}
-                onSuccess={handleBookingSuccess}
-                onBack={() => setStep('FAST_TRACK')}
-              />
+                {/* Hipno Lengkap */}
+                <div className="flex flex-col justify-between rounded-3xl border-2 border-emerald-700 bg-emerald-50/50 p-5 shadow-xs space-y-4">
+                  <div className="space-y-2.5">
+                    <span className="inline-block rounded-full bg-emerald-700 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                      Pilihan Utama
+                    </span>
+                    <h4 className="text-lg font-black text-klinik-primary">
+                      Sesi Hipnoterapi Lengkap
+                    </h4>
+                    <div className="text-2xl font-black text-klinik-primary">Rp 600.000</div>
+                    <p className="text-[15px] text-gray-700 leading-relaxed">
+                      Sesi penuh 2 jam (Konsultasi + Konseling + Hipnoterapi Klinis) dalam kondisi sadar penuh, nyaman, dan terjaga privasinya.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPackageFromMenu('HIPNOTERAPI_LENGKAP', 'OFFLINE')}
+                    className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-klinik-primary px-4 text-sm sm:text-[15px] font-extrabold text-white hover:bg-klinik-primaryLight transition"
+                  >
+                    <span>Pilih Paket Ini</span>
+                    <ArrowRight className="h-4 w-4 text-klinik-gold" />
+                  </button>
+                </div>
+
+                {/* Hipno Paket 3x */}
+                <div className="flex flex-col justify-between rounded-3xl border-2 border-gray-200 bg-klinik-bg/50 p-5 space-y-4">
+                  <div className="space-y-2.5">
+                    <h4 className="text-lg font-black text-klinik-primary">
+                      Paket 3 Sesi Intensif
+                    </h4>
+                    <div className="text-2xl font-black text-klinik-primary">Rp 1.500.000</div>
+                    <p className="text-[15px] text-gray-700 leading-relaxed">
+                      3× sesi hipnoterapi lengkap + pendampingan 21 hari untuk pemulihan mendalam beban pikiran, trauma, atau insomnia kronis.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPackageFromMenu('HIPNOTERAPI_PAKET_3', 'OFFLINE')}
+                    className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl border-2 border-klinik-primary bg-white px-4 text-sm sm:text-[15px] font-extrabold text-klinik-primary hover:bg-klinik-primary hover:text-white transition"
+                  >
+                    <span>Pilih Paket Ini</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
             </div>
-          )}
+          </div>
+        </section>
 
-          {/* STEP: BOOKING SUCCESS TICKET */}
-          {step === 'SUCCESS' && bookingResult && (
-            <BookingSuccessTicket
-              booking={bookingResult}
-              onReset={() => {
-                setStep('FAST_TRACK');
-                setSelectedComplaintLabel('');
-                setLeadId(null);
-                setAnalysisResult(null);
-              }}
-            />
-          )}
-        </div>
+        {/* =================================================================== */}
+        {/* 5. ALUR 60 MENIT DI KLINIK (MENJAWAB RASA TAKUT PASIEN BARU)        */}
+        {/* =================================================================== */}
+        <section className="px-4 py-12 sm:px-6 sm:py-16">
+          <div className="mx-auto max-w-5xl space-y-8">
+            <div className="text-center max-w-2xl mx-auto space-y-2">
+              <span className="inline-block rounded-full bg-klinik-primary/10 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-klinik-primary">
+                Tenang &amp; Terstruktur
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black text-klinik-primary">
+                Alur 60 Menit Saat Anda Tiba di Klinik
+              </h2>
+              <p className="text-[15px] sm:text-base text-gray-600">
+                Tidak terburu-buru, tidak antre panjang, dan tidak perlu bingung mengisi data di HP.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {CLINIC_FLOW_STEPS.map((item) => (
+                <div
+                  key={item.step}
+                  className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs space-y-3"
+                >
+                  <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-klinik-primary text-sm font-black text-klinik-gold">
+                    {item.step}
+                  </div>
+                  <h3 className="text-base font-extrabold text-klinik-primary leading-snug">
+                    {item.title}
+                  </h3>
+                  <p className="text-[15px] text-gray-600 leading-relaxed">{item.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* =================================================================== */}
+        {/* 6. WIDGET BOOKING 3-KETUK (#booking)                                */}
+        {/* =================================================================== */}
+        <section
+          id="booking"
+          ref={bookingSectionRef}
+          className="scroll-mt-20 border-y border-klinik-border bg-gradient-to-b from-emerald-50/60 via-klinik-bg to-white px-4 py-12 sm:px-6 sm:py-16"
+        >
+          <div className="mx-auto max-w-3xl">
+            {bookingResult ? (
+              <BookingSuccessTicket
+                booking={bookingResult}
+                onReset={() => {
+                  setBookingResult(null);
+                  setSelectedComplaintPrefill('');
+                }}
+              />
+            ) : (
+              <SlotBookingForm
+                selectedServiceKey={selectedServiceKey}
+                selectedSessionFormat={selectedSessionFormat}
+                initialComplaint={selectedComplaintPrefill}
+                onServiceChange={setSelectedServiceKey}
+                onFormatChange={setSelectedSessionFormat}
+                onSuccess={handleBookingSuccess}
+              />
+            )}
+          </div>
+        </section>
+
+        {/* =================================================================== */}
+        {/* 7. PROFIL PRAKTISI & LOKASI KLINIK                                  */}
+        {/* =================================================================== */}
+        <section className="px-4 py-12 sm:px-6 sm:py-16">
+          <div className="mx-auto max-w-5xl grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Practitioner Profile Card */}
+            <div className="rounded-3xl border border-klinik-border bg-white p-6 sm:p-7 shadow-xs space-y-4">
+              <div className="flex items-center gap-3.5">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-klinik-primary text-white font-serif text-xl font-black shadow-sm">
+                  AZ
+                </div>
+                <div>
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-klinik-gold">
+                    Profil Praktisi Utama
+                  </span>
+                  <h2 className="text-xl font-black text-klinik-primary">
+                    Ahmad Jawahir Zain, CHt
+                  </h2>
+                  <p className="text-sm font-semibold text-emerald-800">
+                    Praktisi Totok Saraf, Akupresur, Herbal Holistik &amp; Hipnoterapi Klinis
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-[15px] sm:text-base text-gray-700 leading-relaxed">
+                Mendampingi pasien di Makassar dengan pendekatan holistik fungsional yang tenang,
+                terukur, dan menghormati keselamatan medis. Setiap sesi ditangani langsung secara
+                privat 1-on-1 untuk membantu mengurai ketegangan fisik-saraf sekaligus menenangkan
+                beban pikiran yang sering memicu keluhan berulang.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-sm font-semibold text-klinik-primary">
+                <div className="flex items-center gap-2 rounded-xl bg-emerald-50/70 px-3.5 py-2.5">
+                  <HeartHandshake className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>Privat 1 Pasien per Sesi</span>
+                </div>
+                <div className="flex items-center gap-2 rounded-xl bg-amber-50/70 px-3.5 py-2.5">
+                  <Sparkles className="h-4 w-4 text-klinik-gold shrink-0" />
+                  <span>Peta Pemulihan 7 Hari Personal</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Clinic Location Card */}
+            <div className="flex flex-col justify-between rounded-3xl border border-klinik-border bg-white p-6 sm:p-7 shadow-xs space-y-5">
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-klinik-gold">
+                  <MapPin className="h-4 w-4" />
+                  <span>Lokasi &amp; Jam Praktik</span>
+                </div>
+                <h2 className="text-xl font-black text-klinik-primary">
+                  Ruang Pulih Makassar
+                </h2>
+                <p className="text-base font-bold text-gray-800">
+                  Jl. Batua Raya 10B No. 9, Makassar, Sulawesi Selatan
+                </p>
+                <p className="text-[15px] text-gray-600 leading-relaxed">
+                  Lokasi mudah dijangkau di kawasan Panakkukang / Batua Raya, Makassar — suasana ruang
+                  terapi bersih, sejuk, tenang, dan tersedia area parkir yang nyaman.
+                </p>
+                <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 text-sm text-gray-700 space-y-1">
+                  <div>
+                    <strong className="text-klinik-primary">Totok Saraf (WITA):</strong> 10.00 • 16.00 • 19.00
+                  </div>
+                  <div>
+                    <strong className="text-klinik-primary">Hipnoterapi Klinis (WITA):</strong> 12.30 (Klinik) • 20.30 (Klinik/Online)
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <a
+                  href={gmapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-h-[50px] items-center justify-center gap-2 rounded-xl bg-klinik-primary px-4 text-sm sm:text-[15px] font-extrabold text-white shadow-sm hover:bg-klinik-primaryLight transition"
+                >
+                  <MapPin className="h-4 w-4 text-klinik-gold shrink-0" />
+                  <span>Buka Google Maps</span>
+                  <ExternalLink className="h-4 w-4 shrink-0" />
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => handleWhatsAppInquiry('lokasi_card')}
+                  className="flex min-h-[50px] items-center justify-center gap-2 rounded-xl border-2 border-emerald-600 bg-white px-4 text-sm sm:text-[15px] font-extrabold text-emerald-800 hover:bg-emerald-50 transition"
+                >
+                  <MessageCircle className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span>Chat WA Klinik</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* =================================================================== */}
+        {/* 8. FAQ INTERAKTIF (8 PERTANYAAN KUNCI)                              */}
+        {/* =================================================================== */}
+        <section className="border-t border-klinik-border bg-white px-4 py-12 sm:px-6 sm:py-16">
+          <div className="mx-auto max-w-3xl space-y-7">
+            <div className="text-center space-y-2">
+              <span className="inline-block rounded-full bg-emerald-100 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+                Pertanyaan yang Sering Ditanyakan
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-black text-klinik-primary">
+                Masih Ragu? Baca Jawaban Singkat Ini
+              </h2>
+            </div>
+
+            <div className="space-y-3">
+              {FAQ_ITEMS.map((item, idx) => {
+                const isOpen = openFaqIdx === idx;
+                return (
+                  <div
+                    key={idx}
+                    className="rounded-2xl border border-klinik-border bg-klinik-bg/40 overflow-hidden transition"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
+                      aria-expanded={isOpen}
+                      className="flex min-h-[56px] w-full items-center justify-between gap-4 px-5 py-4 text-left font-extrabold text-[15px] sm:text-base text-klinik-primary hover:bg-white/70 transition"
+                    >
+                      <span>{item.q}</span>
+                      <ChevronDown
+                        className={`h-5 w-5 shrink-0 text-klinik-gold transition-transform duration-200 ${
+                          isOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div className="border-t border-gray-100 bg-white px-5 py-4 text-[15px] text-gray-700 leading-relaxed">
+                        {item.a}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Honest Clinical Compliance Box */}
+            <div className="rounded-2xl border-2 border-amber-200 bg-amber-50/70 p-5 flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="text-sm sm:text-[15px] text-amber-950 leading-relaxed">
+                <strong className="font-extrabold block mb-1">Komitmen Jujur Ruang Pulih Makassar:</strong>
+                Layanan kami adalah ikhtiar terapi komplementer (pendukung) oleh praktisi{' '}
+                <strong>Ahmad Jawahir Zain, CHt</strong>, bukan pengganti layanan medis gawat darurat rumah
+                sakit. Hasil dan proses pemulihan berbeda-beda pada setiap individu sesuai kondisi tubuh dan
+                konsistensi perawatan mandiri.
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
 
-      {/* Sticky Mobile Action Bar (Penyelamat Drop-Off via WA & Booking Online) */}
-      {step !== 'SUCCESS' && (
-        <StickyMobileActionBar onSelectSchedule={scrollToBookingFlow} />
-      )}
+      {/* Sticky Mobile CTA (auto-hides inside #booking & on Success Ticket) */}
+      <StickyMobileActionBar
+        onSelectSchedule={scrollToBooking}
+        hidden={isBookingInView || Boolean(bookingResult)}
+      />
 
       {/* Footer */}
-      <footer className="mt-auto border-t border-klinik-border bg-white py-6 text-center text-xs text-klinik-muted">
-        <div className="mx-auto max-w-xl px-4 space-y-2">
-          <p className="font-semibold text-klinik-primary">
-            Ruang Pulih Makassar • Totok Saraf & Terapi Holistik Fungsional
+      <footer className="border-t border-klinik-border bg-klinik-primary text-white/90 py-8 px-4 text-center text-sm">
+        <div className="mx-auto max-w-3xl space-y-2">
+          <p className="text-base font-black text-white">
+            Ruang Pulih Makassar — Ahmad Jawahir Zain, CHt
           </p>
-          <p>
-            Jl. Batua Raya 10B No. 9, Makassar, Sulawesi Selatan (WITA / UTC+8) • WhatsApp: {CLINIC_WA_DISPLAY}
+          <p className="text-sm text-emerald-100">
+            Praktisi Totok Saraf, Akupresur &amp; Hipnoterapi Klinis • Jl. Batua Raya 10B No. 9, Makassar (WITA)
           </p>
-          <p className="text-[11px] leading-relaxed text-gray-400 pt-2 border-t border-gray-100">
-            *Disclaimer Layanan: Ruang Pulih Makassar menyediakan terapi komplementer holistik dan totok saraf integratif sebagai ikhtiar pendukung pemulihan tubuh. Layanan ini bukan pengganti penanganan medis gawat darurat dan tidak menganjurkan penghentian obat resep medis secara mendadak tanpa konsultasi dengan tenaga medis yang merawat. Hasil dan durasi pemulihan dapat bervariasi pada setiap individu sesuai kondisi biologis tubuh.
+          <p className="text-xs text-emerald-200/80 pt-2">
+            WhatsApp Layanan Klinik: {CLINIC_WA_DISPLAY}
           </p>
         </div>
       </footer>

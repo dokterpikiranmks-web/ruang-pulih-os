@@ -602,7 +602,7 @@ assert(
   'Normalisasi nomor 0812 3456 7890 -> 6281234567890'
 );
 
-// 2. Dual-service booking ticket messages (gatewayMessage bebas https:// vs manualMessage lengkap)
+// 2. Dual-service booking ticket messages (gatewayMessage bebas https:// & SEMUA tiket bebas /intake/ & PIN)
 const totokTicket = buildBookingTicketMessage({
   fullName: 'Pak Akmaluddin',
   slotStart: '2026-12-04T16:00:00+08:00',
@@ -614,13 +614,18 @@ const totokTicket = buildBookingTicketMessage({
 assert(
   !totokTicket.gatewayMessage.includes('https://') &&
     totokTicket.gatewayMessage.includes('Totok Saraf') &&
-    totokTicket.gatewayMessage.includes('9656'),
-  'Tiket gateway Totok Saraf bebas tautan https:// agar aman di Fonnte Free package'
+    !totokTicket.gatewayMessage.includes('/intake/') &&
+    !totokTicket.gatewayMessage.includes('9656') &&
+    !/\bPIN\b/.test(totokTicket.gatewayMessage) &&
+    totokTicket.gatewayMessage.includes('Tidak perlu isi formulir dari HP'),
+  'Tiket gateway Totok Saraf bebas https://, bebas /intake/ & PIN, dan memuat catatan asesmen di klinik'
 );
 assert(
-  totokTicket.manualMessage.includes('https://ruangpulihmakassar.com/intake/rp-test123') &&
-    totokTicket.ticketUrl === 'https://ruangpulihmakassar.com/intake/rp-test123',
-  'Tiket manual & ticketUrl memuat link kuesioner lengkap'
+  !totokTicket.manualMessage.includes('/intake/') &&
+    !totokTicket.manualMessage.includes('9656') &&
+    !/\bPIN\b/.test(totokTicket.manualMessage) &&
+    totokTicket.manualMessage.includes('Tidak perlu isi formulir dari HP'),
+  'Tiket manual Totok Saraf bebas tautan /intake/ maupun permintaan PIN 4 digit'
 );
 
 const hipnoTicket = buildBookingTicketMessage({
@@ -636,8 +641,12 @@ assert(
   !hipnoTicket.gatewayMessage.includes('https://') &&
     hipnoTicket.gatewayMessage.includes('Hipnoterapi') &&
     hipnoTicket.gatewayMessage.includes('Online via Video Call') &&
-    hipnoTicket.gatewayMessage.includes('100% sadar penuh'),
-  'Tiket gateway Hipnoterapi Online memuat edukasi sadar penuh, format Online, dan bebas https://'
+    hipnoTicket.gatewayMessage.includes('100% sadar penuh') &&
+    !hipnoTicket.gatewayMessage.includes('/intake/') &&
+    !/\bPIN\b/.test(hipnoTicket.gatewayMessage) &&
+    !hipnoTicket.manualMessage.includes('/intake/') &&
+    !/\bPIN\b/.test(hipnoTicket.manualMessage),
+  'Tiket gateway & manual Hipnoterapi Online memuat edukasi sadar penuh, bebas https:// (gateway), dan bebas /intake/ & PIN'
 );
 
 // 3. Mock Supabase queue DB to test deliverBookingTicketWithFallback (SENT, FAILED, DISCONNECTED)

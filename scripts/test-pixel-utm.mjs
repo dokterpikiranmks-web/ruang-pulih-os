@@ -207,6 +207,42 @@ assert(
 );
 
 // -----------------------------------------------------------------------------
+// TEST SUITE 5: VERIFIKASI TRACKING PIXEL & UTM + ZERO INTAKE/PIN PADA LANDING & BOOKING
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 5] Landing Page & Booking 3-Ketuk (Pixel, UTM, Zero Intake/PIN)\x1b[0m');
+
+const pageSrc = fs.readFileSync(path.resolve(rootDir, 'src/app/page.tsx'), 'utf8');
+const bookingFormSrc = fs.readFileSync(path.resolve(rootDir, 'src/components/funnel/SlotBookingForm.tsx'), 'utf8');
+const ticketSrc = fs.readFileSync(path.resolve(rootDir, 'src/components/funnel/BookingSuccessTicket.tsx'), 'utf8');
+const stickySrc = fs.readFileSync(path.resolve(rootDir, 'src/components/funnel/StickyMobileActionBar.tsx'), 'utf8');
+
+assert(
+  pageSrc.includes('captureAndStoreUTM') && pageSrc.includes('trackPixelEvent') && pageSrc.includes("id=\"booking\""),
+  'Landing page (src/app/page.tsx) mempertahankan UTM capture, Meta Pixel tracking, dan anchor #booking'
+);
+assert(
+  bookingFormSrc.includes('getStoredUTM') && bookingFormSrc.includes('InitiateCheckout'),
+  'Widget Booking 3-Ketuk mengirim UTM lengkap & event Meta Pixel InitiateCheckout'
+);
+assert(
+  ticketSrc.includes("trackPixelEvent(\n      'Schedule'") || ticketSrc.includes("'Schedule'"),
+  'BookingSuccessTicket tetap menembakkan event Meta Pixel Schedule (privacy-safe)'
+);
+assert(
+  !ticketSrc.includes('/api/booking/intake') && !ticketSrc.includes('intake_url'),
+  'BookingSuccessTicket 100% bebas wizard kuesioner pasca-booking & tautan intake'
+);
+assert(
+  stickySrc.includes('trackPixelEvent') && stickySrc.includes('Lead') && stickySrc.includes('ViewContent'),
+  'StickyMobileActionBar mempertahankan event Meta Pixel Lead & ViewContent'
+);
+assert(
+  !/dokter/i.test(pageSrc) &&
+    !/sembuh\s*100\s*%|sembuh\s+total/i.test(pageSrc),
+  'Landing page 100% patuh: 0 kata dokter & 0 klaim sembuh 100%/sembuh total'
+);
+
+// -----------------------------------------------------------------------------
 // REKAPITULASI
 // -----------------------------------------------------------------------------
 console.log('\n======================================================');

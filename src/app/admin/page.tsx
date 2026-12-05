@@ -156,6 +156,7 @@ export default function AdminDashboardPage() {
   const [waCheckResultMsg, setWaCheckResultMsg] = useState<string | null>(null);
   const [fonnteHealth, setFonnteHealth] = useState<FonnteHealthStatus | null>(null);
   const [bookingTicketMap, setBookingTicketMap] = useState<Record<string, BookingTicketStatus>>({});
+  const [completedAssessmentPatients, setCompletedAssessmentPatients] = useState<Record<string, boolean>>({});
   const [resendingApptId, setResendingApptId] = useState<string | null>(null);
   const [resendFeedback, setResendFeedback] = useState<{
     appointmentId: string;
@@ -243,10 +244,11 @@ export default function AdminDashboardPage() {
         .limit(10);
       setFailedWaQueue((failData || []) as any[]);
 
-      // 6. Fetch live WA reminder queue status & Fonnte device health & BOOKING ticket statuses
+      // 6. Fetch live WA reminder queue status, Fonnte device health, BOOKING ticket statuses & clinic assessment completion
       try {
         const apptIds = list.map((a) => a.id).slice(0, 50);
-        const [qRes, hRes, bookingQRes] = await Promise.all([
+        const patientIds = Array.from(new Set(list.map((a) => a.patient_id).filter(Boolean))).slice(0, 80);
+        const [qRes, hRes, bookingQRes, intakeDoneRes, protocolDoneRes] = await Promise.all([
           fetch('/api/admin/wa-queue/status', { cache: 'no-store' }),
           fetch('/api/admin/wa-bot/health', { cache: 'no-store' }),
           apptIds.length > 0
@@ -256,6 +258,19 @@ export default function AdminDashboardPage() {
                 .eq('trigger_type', 'BOOKING')
                 .in('appointment_id', apptIds)
                 .order('created_at', { ascending: false })
+            : Promise.resolve({ data: [] }),
+          patientIds.length > 0
+            ? supabase
+                .from('patient_intakes')
+                .select('patient_id, confidence_score')
+                .in('patient_id', patientIds)
+                .gte('confidence_score', 90)
+            : Promise.resolve({ data: [] }),
+          patientIds.length > 0
+            ? supabase
+                .from('clinical_protocols')
+                .select('patient_id')
+                .in('patient_id', patientIds)
             : Promise.resolve({ data: [] }),
         ]);
 
@@ -282,6 +297,17 @@ export default function AdminDashboardPage() {
           }
         }
         setBookingTicketMap(map);
+
+        const assessedMap: Record<string, boolean> = {};
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        for (const row of (intakeDoneRes as any)?.data || []) {
+          if (row.patient_id) assessedMap[row.patient_id] = true;
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        for (const row of (protocolDoneRes as any)?.data || []) {
+          if (row.patient_id) assessedMap[row.patient_id] = true;
+        }
+        setCompletedAssessmentPatients(assessedMap);
       } catch (qErr) {
         console.warn('[Admin] Failed to fetch WA queue/health status:', qErr);
       }
@@ -735,15 +761,15 @@ export default function AdminDashboardPage() {
 
                         <td className="py-3 px-3 font-semibold text-gray-900">
                           <div>{appt.patients?.full_name || 'Pasien Anonim'}</div>
-                          {appt.notes && appt.notes.includes('[Intake AI') ? (
+                          {completedAssessmentPatients[appt.patient_id] ||
+                          (appt.notes && appt.notes.includes('[Intake AI')) ? (
                             <span className="inline-flex items-center gap-1 mt-1 rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">
                               <Check className="h-2.5 w-2.5 text-emerald-600" />
-                              <span>Intake AI Lengkap</span>
+                              <span>Asesmen & AI Lengkap</span>
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 mt-1 rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
-                              <Clock className="h-2.5 w-2.5 text-amber-600" />
-                              <span>Belum Isi Kuesioner — Isi di Klinik</span>
+                            <span className="inline-flex items-center gap-1 mt-1 rounded-md bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[9px] font-bold text-slate-700">
+                              <span>Asesmen di Klinik</span>
                             </span>
                           )}
                         </td>
