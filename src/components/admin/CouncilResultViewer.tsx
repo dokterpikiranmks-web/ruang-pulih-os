@@ -23,6 +23,7 @@ import {
   Loader2,
   Bot,
   Calendar,
+  RefreshCw,
 } from 'lucide-react';
 import type { ClinicalConsensusOutput } from '@/lib/agents/types';
 import { PRACTITIONER_OFFICIAL_IDENTITY, PRACTITIONER_SHORT_NAME } from '@/lib/ai/clinical-knowledge';
@@ -209,19 +210,35 @@ export default function CouncilResultViewer({
             <span className="text-[10px] font-extrabold text-klinik-gold uppercase tracking-wider">
               Hasil Dewan Pakar AI Berbasis Referensi Klinis (V2)
             </span>
-            {protocolOutput.meta?.generation_source === 'GEMINI_LIVE' ? (
+            {protocolOutput.meta?.generation_source === 'GEMINI_LIVE' &&
+            protocolOutput.meta?.source !== 'grounded_fallback' ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
                 <Sparkles className="w-3 h-3 text-emerald-600" />
                 <span>Gemini Live ({protocolOutput.meta.model_used})</span>
               </span>
             ) : (
-              <span
-                className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 px-2.5 py-0.5 text-[10px] font-bold text-amber-900"
-                title={protocolOutput.meta?.fallback_reason || 'Fallback klinis terarah'}
-              >
-                <AlertCircle className="w-3 h-3 text-amber-600" />
-                <span>Mode Referensi Lokal — {protocolOutput.meta?.fallback_reason || 'Terarah'}</span>
-              </span>
+              <div className="inline-flex flex-wrap items-center gap-1.5">
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 px-2.5 py-0.5 text-[10px] font-bold text-amber-900"
+                  title={protocolOutput.meta?.fallback_reason || 'Sintesis lokal terarah 4 pilar klinis'}
+                >
+                  <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
+                  <span>Disusun via Mesin Klinis Lokal — Klik Regenerasi untuk Pengayaan Gemini</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={isSynthesizing}
+                  onClick={onRegenerate}
+                  className="inline-flex items-center gap-1 rounded-full bg-klinik-primary px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow-2xs hover:bg-klinik-primaryLight transition disabled:opacity-50"
+                >
+                  {isSynthesizing ? (
+                    <Loader2 className="w-3 h-3 animate-spin text-klinik-gold" />
+                  ) : (
+                    <RefreshCw className="w-3 h-3 text-klinik-gold" />
+                  )}
+                  <span>Perkaya dengan Gemini</span>
+                </button>
+              </div>
             )}
           </div>
           <h2 className="text-lg font-black text-klinik-primary mt-0.5">

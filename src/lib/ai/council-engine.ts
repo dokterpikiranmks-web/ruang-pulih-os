@@ -172,6 +172,11 @@ export interface CouncilV2Payload {
   compliance_audit: CouncilComplianceAudit;
 }
 
+export interface CouncilEngineOptions {
+  totalBudgetMs?: number;
+  skipGemini?: boolean;
+}
+
 export interface CouncilEngineResult {
   domain_scores: DomainScores;
   protocol_phases: ProtocolPhase[];
@@ -180,6 +185,7 @@ export interface CouncilEngineResult {
   patient_guide: PatientGuide;
   council_v2: CouncilV2Payload;
   generation_source: 'GEMINI_LIVE' | 'LOCAL_FALLBACK';
+  source: 'gemini_live' | 'grounded_fallback';
   model_used: string;
   fallback_reason?: string | null;
 }
@@ -1277,9 +1283,12 @@ export function mapCouncilV2ToLegacyFields(
 }
 
 // ============================================================================
-// MAIN COUNCIL ENGINE EXECUTION (GEMINI LIVE + AUTO FALLBACK ROUTING)
+// MAIN COUNCIL ENGINE EXECUTION (SINGLE-PASS GEMINI + HARD BUDGET + FALLBACK)
 // ============================================================================
-export async function runCouncilEngine(ctx: PatientContext): Promise<CouncilEngineResult> {
+export async function runCouncilEngine(
+  ctx: PatientContext,
+  options: CouncilEngineOptions = {}
+): Promise<CouncilEngineResult> {
   const assessment = extractAssessmentFromContext(ctx);
   const knowledge = selectClinicalKnowledgeContext({
     complaint_text: [
@@ -1310,11 +1319,10 @@ export async function runCouncilEngine(ctx: PatientContext): Promise<CouncilEngi
     has_red_flag_flag: ctx.has_red_flag,
   });
 
-  // If deterministic red flag RUJUK_MEDIS or GEMINI_API_KEY missing -> immediate deterministic grounded output
-  if (
-    knowledge.red_flag_evaluation.urgency_level === 'RUJUK_MEDIS' ||
-    !process.env.GEMINI_API_KEY
-  ) {
+  const buildLocalFallbackResult = (
+    modelUsed: string,
+    fallbackReason: string
+  ): CouncilEngineResult => {
     const fallbackRaw = buildGroundedFallbackCouncilOutput(ctx, assessment, knowledge);
     const { validated, compliance_audit } = validateCouncilOutput(
       fallbackRaw,
@@ -1335,18 +1343,37 @@ export async function runCouncilEngine(ctx: PatientContext): Promise<CouncilEngi
         compliance_audit,
       },
       generation_source: 'LOCAL_FALLBACK',
-      model_used:
-        knowledge.red_flag_evaluation.urgency_level === 'RUJUK_MEDIS'
-          ? 'clinical-redflag-gate'
-          : 'clinical-grounded-fallback',
-      fallback_reason:
-        knowledge.red_flag_evaluation.urgency_level === 'RUJUK_MEDIS'
-          ? 'Red Flag Medis Terdeteksi (RUJUK_MEDIS)'
-          : 'GEMINI_API_KEY belum dikonfigurasi',
+      source: 'grounded_fallback',
+      model_used: modelUsed,
+      fallback_reason: fallbackReason,
     };
+  };
+
+  // Immediate deterministic grounded synthesis for RUJUK_MEDIS, skipGemini, or missing API key
+  if (
+    options.skipGemini ||
+    knowledge.red_flag_evaluation.urgency_level === 'RUJUK_MEDIS' ||
+    !process.env.GEMINI_API_KEY
+  ) {
+    const isRedFlag = knowledge.red_flag_evaluation.urgency_level === 'RUJUK_MEDIS' || Boolean(options.skipGemini);
+    return buildLocalFallbackResult(
+      isRedFlag ? 'clinical-redflag-gate' : 'clinical-grounded-fallback',
+      isRedFlag
+        ? 'Red Flag Medis Terdeteksi (RUJUK_MEDIS)'
+        : 'GEMINI_API_KEY belum dikonfigurasi'
+    );
   }
 
-  // Construct ultra-sharp, anti-generic clinical prompt with matched knowledge injection
+  // Enforce hard total AI time budget (max 38s so Supabase save always completes under 42s)
+  const effectiveBudgetMs = Math.max(0, Math.min(options.totalBudgetMs ?? 38_000, 38_000));
+  if (effectiveBudgetMs < 5000) {
+    return buildLocalFallbackResult(
+      'clinical-grounded-fallback',
+      `Batas waktu AI tersisa terlalu singkat (${effectiveBudgetMs}ms) — memakai sintesis klinis lokal terarah`
+    );
+  }
+
+  // Construct sharp, concise, anti-generic clinical prompt with matched knowledge injection
   const patientProfileSummary = {
     nama: ctx.full_name,
     usia: assessment.age ?? ctx.age ?? 'Tidak tercatat',
@@ -1386,54 +1413,63 @@ export async function runCouncilEngine(ctx: PatientContext): Promise<CouncilEngi
   };
 
   const systemInstruction = `Anda adalah Dewan Pakar Klinis AI untuk ${PRACTITIONER_OFFICIAL_IDENTITY}.
-ATURAN MUTLAK KEPATUHAN & ANTI-GENERIK:
-1. DILARANG KERAS menyebut praktisi atau klinik sebagai "dokter" atau "dr." (gelar resmi: ${PRACTITIONER_OFFICIAL_IDENTITY}).
-2. DILARANG membuat klaim "sembuh 100%", "sembuh total", "pasti sembuh", atau "sembuh instan".
-3. DILARANG menyuruh pasien menghentikan atau mengubah obat dokter secara sepihak. Jika pasien mengonsumsi obat medis (tensi/gula/pengencer darah), WAJIB tegaskan jeda minimal 2 jam dan jangan hentikan obat tanpa izin dokter yang meresepkan.
-4. WAJIB MERUJUK ANGKA & TEMUAN SPESIFIK PASIEN HARI INI (misal angka tensi, gula darah, VAS, lokasi nyeri/palpasi, pekerjaan harian, jam tidur, skor stres, dan nama obat spesifik).
-5. DILARANG KERAS menulis saran klise tanpa takaran/langkah (SEPERTI "perbanyak istirahat", "kurangi stres", "jaga pola makan", "rajin olahraga"). Setiap saran WAJIB menyebutkan: APA tindakannya, BERAPA takaran/durasinya (gram/ml/detik/menit), KAPAN waktunya, dan KENAPA itu nyambung dengan kondisi pasien hari ini.
-6. Pada 'patient_recovery_guide.personal_opening_letter', tulis dalam suara orang pertama yang hangat, tenang, empatik, dan personal seolah ditulis langsung oleh ${PRACTITIONER_SHORT_NAME} untuk pasien ini.
-7. Pada 'patient_recovery_guide.wa_summary_text', buat versi ringkas siap kirim WhatsApp yang hangat, personal, mencantumkan inti jadwal 7 hari & adaptasi 24-48 jam, dan BEBAS TAUTAN https:// atau http://.
-8. Seluruh field JSON WAJIB terisi padat, konkret, dan lengkap — jangan kosongkan array atau memotong kalimat.`;
+ATURAN MUTLAK KEPATUHAN, ANTI-GENERIK & RINGKAS-PADAT:
+1. DILARANG KERAS menyebut praktisi/klinik sebagai "dokter" atau "dr." (gelar resmi: ${PRACTITIONER_OFFICIAL_IDENTITY}).
+2. DILARANG klaim "sembuh 100%", "sembuh total", "pasti sembuh", atau "sembuh instan".
+3. DILARANG menyuruh menghentikan/mengubah obat dokter. Jika ada obat medis (tensi/gula/pengencer darah), WAJIB tegaskan jeda minimal 2 jam & jangan hentikan obat tanpa izin dokter yang meresepkan.
+4. WAJIB MERUJUK ANGKA & TEMUAN SPESIFIK PASIEN HARI INI (tensi, gula darah, VAS, area/palpasi, pekerjaan, tidur, stres, nama obat).
+5. DILARANG saran klise ("perbanyak istirahat", "kurangi stres", "jaga pola makan", "rajin olahraga"). Tiap saran WAJIB padat & konkret: APA tindakannya, takaran/durasi eksak (gram/ml/detik/menit), dan KAPAN waktunya.
+6. 'personal_opening_letter': 1 paragraf hangat suara orang pertama dari ${PRACTITIONER_SHORT_NAME}.
+7. 'wa_summary_text': ringkas siap kirim WhatsApp, personal, BEBAS tautan https:// atau http://.
+8. Tulis padat, lugas, tanpa pengulangan kalimat bertele-tele agar selesai cepat & tidak terpotong.`;
 
-  const prompt = `PROFIL ASESMEN KLINIK PASIEN HARI INI:
-${JSON.stringify(patientProfileSummary, null, 2)}
+  const prompt = `PROFIL ASESMEN PASIEN:
+${JSON.stringify(patientProfileSummary)}
 
 ${knowledge.prompt_context_block}
 
-INSTRUKSI OUTPUT JSON TERSTRUKTUR (IKUTI SCHEMA PERSIS):
-Hasilkan 1 objek JSON valid dengan 3 root key:
-1. "domain_scores": { nervous_autonomic, metabolic_gut, recovery_sleep, emotional_stress } (angka 0-100).
+OUTPUT 1 OBJEK JSON VALID (tanpa markdown, padat namun spesifik):
+1. "domain_scores": { nervous_autonomic, metabolic_gut, recovery_sleep, emotional_stress } (0-100).
 2. "practitioner_protocol":
    - "red_flag_alert": { has_red_flag, urgency_level ("AMAN"|"PERHATIAN"|"RUJUK_MEDIS"), findings: string[], action: string }
-   - "root_cause_synthesis": { biomechanical_nerve, metabolic_functional, autonomic_mind_body, integrated_summary }
-   - "session_execution_plan": array 3-5 langkah terapi hari ini, tiap item: { step_order, phase, target_area_and_points (sebutkan kode titik WHO & otot kunci relevan), technique_and_pressure (sebutkan durasi detik & tekanan terukur), duration_minutes, clinical_goal, precautions }
+   - "root_cause_synthesis": { biomechanical_nerve, metabolic_functional, autonomic_mind_body, integrated_summary } (masing-masing 2-3 kalimat padat)
+   - "session_execution_plan": array 3-4 langkah sesi hari ini: { step_order, phase, target_area_and_points (kode titik WHO & otot kunci), technique_and_pressure (detik & tekanan), duration_minutes, clinical_goal, precautions }
    - "drug_interaction_check": { has_interactions, summary, alerts: [{ medication, risk_level ("AMAN"|"PERHATIAN"|"KONTRAINDIKASI"), herbal_guidance, therapy_precaution }] }
    - "follow_up_roadmap": { session_1_today: { focus, target_metrics }, session_2_day_4_to_7: { focus, target_metrics }, session_3_consolidation: { focus, target_metrics } }
 3. "patient_recovery_guide":
-   - "personal_opening_letter": 1 paragraf hangat suara orang pertama dari ${PRACTITIONER_SHORT_NAME} merujuk langsung angka/keluhan/palpasi pasien hari ini.
-   - "why_your_body_feels_this_way": penjelasan awam jernih (tanpa jargon berat) bagaimana keluhan fisik, pola hidup, dan pikiran pasien saling berkaitan.
-   - "seven_day_home_protocol": { pagi: string[2-3], siang: string[2-3], sore_malam: string[2-3] } berisi peregangan spesifik (langkah + detik), pola makan adaptasi lokal Makassar, dan postur/tidur konkret.
-   - "herbal_and_nutrition_recipe": { recipe_title, ingredients_with_dosage: string[], preparation_and_timing, duration_days, medication_spacing_note, makassar_meal_tips: string[3-5] }
-   - "mind_body_practice": { technique_name, duration_and_timing, step_by_step: string[3-5], personal_cht_affirmations: string[2-3] (kalimat penguatan bahasa Indonesia alami khusus menjawab beban nyata pasien hari ini sebelum tidur) }
-   - "post_therapy_expectations": { normal_24_48h_reactions: string[3], when_to_chat_clinic_immediately: string[3-4] }
-   - "wa_summary_text": teks WhatsApp siap kirim yang hangat & personal, TANPA link https:// atau http://.
+   - "personal_opening_letter": 1 paragraf hangat dari ${PRACTITIONER_SHORT_NAME} merujuk angka/keluhan/palpasi pasien hari ini.
+   - "why_your_body_feels_this_way": 1 paragraf bahasa awam jernih menjelaskan hubungan fisik, pola hidup & stres pasien.
+   - "seven_day_home_protocol": { pagi: string[2-3], siang: string[2-3], sore_malam: string[2-3] } (peregangan + detik, pola makan Makassar, postur/tidur konkret).
+   - "herbal_and_nutrition_recipe": { recipe_title, ingredients_with_dosage: string[2-4], preparation_and_timing, duration_days, medication_spacing_note, makassar_meal_tips: string[3-4] }
+   - "mind_body_practice": { technique_name, duration_and_timing, step_by_step: string[3-4], personal_cht_affirmations: string[2-3] }
+   - "post_therapy_expectations": { normal_24_48h_reactions: string[3], when_to_chat_clinic_immediately: string[3] }
+   - "wa_summary_text": teks WA ringkas hangat & personal, TANPA https:// atau http://.`;
 
-Keluarkan JSON murni saja tanpa markdown tambahan.`;
-
+  let hardGuardTimer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const res = await callGeminiJSON({
+    const geminiPromise = callGeminiJSON({
       prompt,
       systemInstruction,
       tier: 'flash',
-      preferFast: false, // Use highest-reasoning stable Flash model via auto-discovery + fallback chain
-      timeoutMs: 32000,
-      maxOutputTokens: 8192,
+      preferFast: true,
+      disableThinking: true,
+      timeoutMs: 20_000,
+      maxCandidates: 2,
+      totalBudgetMs: effectiveBudgetMs,
+      maxOutputTokens: 4500,
       temperature: 0.25,
       schema: CouncilV2LLMOutputSchema,
       endpoint: '/api/agents/synthesize',
       agentName: 'Dewan-Pakar-AI-V2',
     });
+
+    const hardDeadlinePromise = new Promise<never>((_, reject) => {
+      hardGuardTimer = setTimeout(() => {
+        reject(new Error(`Council Engine hard deadline exceeded (${effectiveBudgetMs}ms)`));
+      }, effectiveBudgetMs + 500);
+    });
+
+    const res = await Promise.race([geminiPromise, hardDeadlinePromise]);
 
     const { validated, compliance_audit } = validateCouncilOutput(
       res.data,
@@ -1454,36 +1490,22 @@ Keluarkan JSON murni saja tanpa markdown tambahan.`;
         compliance_audit,
       },
       generation_source: 'GEMINI_LIVE',
+      source: 'gemini_live',
       model_used: res.meta.model,
       fallback_reason: null,
     };
   } catch (err) {
     console.warn(
-      '[Council Engine V2] Gemini Live failed/timed out, using grounded clinical fallback:',
+      '[Council Engine V2] Gemini Live failed/timed out within budget, returning grounded local clinical synthesis:',
       (err as Error).message
     );
-    const fallbackRaw = buildGroundedFallbackCouncilOutput(ctx, assessment, knowledge);
-    const { validated, compliance_audit } = validateCouncilOutput(
-      fallbackRaw,
-      ctx,
-      assessment,
-      knowledge
+    return buildLocalFallbackResult(
+      'clinical-grounded-fallback',
+      (err as Error).message || 'Gemini API Timeout / Fallback'
     );
-    const legacy = mapCouncilV2ToLegacyFields(validated, ctx);
-
-    return {
-      domain_scores: validated.domain_scores,
-      ...legacy,
-      council_v2: {
-        version: '2.0',
-        practitioner_protocol: validated.practitioner_protocol,
-        patient_recovery_guide: validated.patient_recovery_guide,
-        matched_knowledge_pillars: knowledge.matched_pillars,
-        compliance_audit,
-      },
-      generation_source: 'LOCAL_FALLBACK',
-      model_used: 'clinical-grounded-fallback',
-      fallback_reason: (err as Error).message || 'Gemini API Timeout / Fallback',
-    };
+  } finally {
+    if (hardGuardTimer) {
+      clearTimeout(hardGuardTimer);
+    }
   }
 }

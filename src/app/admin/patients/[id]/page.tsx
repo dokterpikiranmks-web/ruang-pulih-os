@@ -67,6 +67,7 @@ export default function PatientExaminationRoomPage({
   const [bookingPrefillNote, setBookingPrefillNote] = useState<string>('');
   const [isSavingAssessment, setIsSavingAssessment] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [formErrorNotice, setFormErrorNotice] = useState<string | null>(null);
   const [progressStage, setProgressStage] = useState<string | null>(null);
 
   // AI Synthesis State
@@ -242,8 +243,10 @@ export default function PatientExaminationRoomPage({
         let parsedCouncilV2: CouncilV2Payload | undefined = undefined;
         let storedMeta: {
           generation_source?: 'GEMINI_LIVE' | 'LOCAL_FALLBACK';
+          source?: 'gemini_live' | 'grounded_fallback';
           model_used?: string;
           fallback_reason?: string | null;
+          elapsed_ms?: number;
         } | null = null;
 
         if (Array.isArray(existingProt.final_protocol_json)) {
@@ -280,7 +283,11 @@ export default function PatientExaminationRoomPage({
             model_used: storedMeta?.model_used || 'clinical-grounded-fallback',
             total_cost_idr: 0,
             generation_source: resolvedSource,
+            source:
+              storedMeta?.source ||
+              (resolvedSource === 'GEMINI_LIVE' ? 'gemini_live' : 'grounded_fallback'),
             fallback_reason: storedMeta?.fallback_reason || null,
+            elapsed_ms: storedMeta?.elapsed_ms,
           },
         });
       }
@@ -339,6 +346,7 @@ export default function PatientExaminationRoomPage({
   const handleSaveOnly = async (data: ClinicAssessmentData) => {
     setIsSavingAssessment(true);
     setSavedNotice(null);
+    setFormErrorNotice(null);
     setProgressStage(null);
     try {
       const savedId = await saveAssessmentToDb(data);
@@ -347,7 +355,7 @@ export default function PatientExaminationRoomPage({
       }
       setSavedNotice('Data asesmen cepat tersimpan di database (Akurasi Diagnosa 95%).');
     } catch (err) {
-      alert((err as Error).message);
+      setFormErrorNotice((err as Error).message || 'Gagal menyimpan data asesmen klinik.');
     } finally {
       setIsSavingAssessment(false);
     }
@@ -358,7 +366,11 @@ export default function PatientExaminationRoomPage({
     intakeIdOverride?: string | null
   ) => {
     setIsSynthesizing(true);
+    setFormErrorNotice(null);
     setPublishSuccessNotice(null);
+
+    const controller = new AbortController();
+    const clientTimeoutId = setTimeout(() => controller.abort(), 52_000);
 
     try {
       setProgressStage(
@@ -369,6 +381,7 @@ export default function PatientExaminationRoomPage({
         method: 'POST',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           patient_id: patientId,
           intake_id: intakeIdOverride || intake?.id || null,
@@ -384,7 +397,7 @@ export default function PatientExaminationRoomPage({
       } catch {
         throw new Error(
           res.status === 504 || res.status === 502
-            ? `Waktu pemrosesan server habis (${res.status}). Silakan klik ulang.`
+            ? `Waktu pemrosesan server habis (${res.status}). Silakan klik tombol "Coba Susun Ulang Protokol" di bawah.`
             : `Respon server tidak valid (${res.status}): ${text.slice(0, 100)}`
         );
       }
@@ -397,11 +410,20 @@ export default function PatientExaminationRoomPage({
       setEditablePractitionerSummary(data.protocol.practitioner_summary || '');
       setEditablePatientSummary(data.protocol.patient_friendly_summary || '');
       setSavedNotice(
-        'Asesmen tersimpan & analisa Dewan Pakar AI V2 berhasil disusun. Silakan tinjau Tab Protokol Praktisi atau Tab Peta Pemulihan Pasien di bawah.'
+        data.source === 'grounded_fallback'
+          ? 'Asesmen tersimpan & protokol klinis lokal berbasis 4 pilar berhasil disusun. Anda dapat langsung menggunakan hasil ini atau klik "Perkaya dengan Gemini".'
+          : 'Asesmen tersimpan & analisa Dewan Pakar AI V2 berhasil disusun. Silakan tinjau Tab Protokol Praktisi atau Tab Peta Pemulihan Pasien di bawah.'
       );
     } catch (err) {
-      alert((err as Error).message);
+      const errObj = err as Error;
+      const isAbort = errObj.name === 'AbortError';
+      setFormErrorNotice(
+        isAbort
+          ? 'Koneksi ke server melebihi batas tunggu. Data asesmen Anda tetap aman — klik "Coba Susun Ulang Protokol" untuk mencoba lagi.'
+          : errObj.message || 'Gagal menyusun protokol Dewan Pakar AI.'
+      );
     } finally {
+      clearTimeout(clientTimeoutId);
       setIsSynthesizing(false);
       setProgressStage(null);
     }
@@ -410,6 +432,7 @@ export default function PatientExaminationRoomPage({
   const handleSaveAndRunAI = async (data: ClinicAssessmentData) => {
     setIsSavingAssessment(true);
     setSavedNotice(null);
+    setFormErrorNotice(null);
     setProgressStage('Tahap 1/2: Menyimpan data asesmen klinik cepat ke Supabase...');
 
     try {
@@ -422,7 +445,7 @@ export default function PatientExaminationRoomPage({
     } catch (err) {
       setIsSavingAssessment(false);
       setProgressStage(null);
-      alert((err as Error).message);
+      setFormErrorNotice((err as Error).message || 'Gagal menyimpan asesmen dan menjalankan Dewan Pakar AI.');
     }
   };
 
@@ -559,8 +582,11 @@ export default function PatientExaminationRoomPage({
           isSynthesizing={isSynthesizing}
           progressStage={progressStage}
           savedNotice={savedNotice}
+          errorNotice={formErrorNotice}
+          onClearError={() => setFormErrorNotice(null)}
           onSaveOnly={handleSaveOnly}
           onSaveAndRunAI={handleSaveAndRunAI}
+          onRetrySynthesis={handleSaveAndRunAI}
         />
 
         {/* DEWAN PAKAR AI V2 RESULT VIEWER (TAHAP 5 — PRINTABLE PATIENT GUIDE) */}

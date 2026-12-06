@@ -1,37 +1,39 @@
-import type { ClinicalConsensusOutput, AgentProposal, SafetyAuditItem } from './types';
+import type { ClinicalConsensusOutput, SafetyAuditItem } from './types';
 import { runAgent0Gatekeeper, type PatientContext } from './agent0-gatekeeper';
-import { runAgent1Metabolic } from './agent1-metabolic';
-import { runAgent2MindBody } from './agent2-mindbody';
-import { runAgent3Somatic } from './agent3-somatic';
-import { runAgent4Nutrition } from './agent4-nutrition';
-import { runAgent5Safety } from './agent5-safety';
 import { runCouncilEngine } from '@/lib/ai/council-engine';
 
 export interface OrchestratorOptions {
   confidence_score?: number;
   model_name?: string;
   max_loops?: number;
+  total_budget_ms?: number;
 }
 
 /**
- * Master Clinical Orchestrator (Clinical Consensus Engine)
- * - Agent 0 (Gatekeeper): Short-circuit on red flags.
- * - Agents 1-4: Fast parallel execution.
- * - Agents 5-6: Safety audit + Synthesizer with generation_source tracking.
+ * Master Clinical Orchestrator — Single-Pass Dewan Pakar AI V2
+ * 1. Agent 0 (Gatekeeper): Deterministic <1ms Red-Flag check & ATM timeline.
+ *    Short-circuits immediately on RUJUK_MEDIS (0 Gemini calls).
+ * 2. Single-Pass Dewan Pakar AI V2 (`runCouncilEngine`):
+ *    - Deterministic local matching of 4 clinical reference pillars + drug interaction matrix (<10ms).
+ *    - Followed by ONLY 1 single Gemini Flash call within the caller's hard time budget.
+ *    - Zero sequential legacy Agent 1-6 LLM calls.
  */
 export async function runClinicalOrchestrator(
   ctx: PatientContext,
   options: OrchestratorOptions = {}
 ): Promise<ClinicalConsensusOutput> {
-  const MAX_LOOPS = options.max_loops || 3;
+  const startedAt = Date.now();
   const initialConfidence = options.confidence_score || 88;
 
-  // 1. AGENT 0: GATEKEEPER & RED FLAG CHECK
+  // 1. AGENT 0: DETERMINISTIC GATEKEEPER & RED FLAG CHECK (<1ms)
   const gatekeeperResult = await runAgent0Gatekeeper(ctx);
 
   if (gatekeeperResult.red_flag) {
-    // SHORT-CIRCUIT: DO NOT invoke Agents 1-6! Build grounded emergency V2 payload deterministically.
-    const emergencyCouncil = await runCouncilEngine({ ...ctx, has_red_flag: true });
+    // SHORT-CIRCUIT: 0 Gemini calls! Build grounded emergency V2 payload deterministically.
+    const emergencyCouncil = await runCouncilEngine(
+      { ...ctx, has_red_flag: true },
+      { skipGemini: true }
+    );
     emergencyCouncil.council_v2.practitioner_protocol.red_flag_alert = {
       has_red_flag: true,
       urgency_level: 'RUJUK_MEDIS',
@@ -75,78 +77,30 @@ export async function runClinicalOrchestrator(
         model_used: 'agent0-gatekeeper-emergency',
         total_cost_idr: 0,
         generation_source: 'LOCAL_FALLBACK',
+        source: 'grounded_fallback',
         fallback_reason: 'Emergency Red-Flag Short-Circuit',
+        elapsed_ms: Date.now() - startedAt,
       },
     };
   }
 
-  // 2. PARALLEL EXECUTION: AGENTS 1, 2, 3, 4
-  const [metabolicProposal, mindBodyProposal, somaticProposal, nutritionProposal] =
-    await Promise.all([
-      runAgent1Metabolic(ctx),
-      runAgent2MindBody(ctx),
-      runAgent3Somatic(ctx),
-      runAgent4Nutrition(ctx),
-    ]);
+  // 2. SINGLE-PASS DEWAN PAKAR AI V2 (Deterministic 4-Pillar Match + 1 Single Gemini Call)
+  const synthesis = await runCouncilEngine(ctx, {
+    totalBudgetMs: options.total_budget_ms,
+  });
 
-  let currentProposals: AgentProposal[] = [
-    metabolicProposal,
-    mindBodyProposal,
-    somaticProposal,
-    nutritionProposal,
-  ];
-
-  // 3. CIRCUIT BREAKER SAFETY LOOP: AGENT 5 (Safety) <-> AGENT 6 (Synthesizer)
-  let loopCount = 0;
-  let safetyAudits: SafetyAuditItem[] = [];
-  let hasCriticalConflict = false;
-
-  while (loopCount < MAX_LOOPS) {
-    loopCount++;
-
-    // Run Agent 5 Safety Audit
-    const safetyResult = await runAgent5Safety(currentProposals, ctx);
-    safetyAudits = safetyResult.audits;
-    hasCriticalConflict = safetyResult.has_critical_conflict;
-
-    if (!hasCriticalConflict) {
-      break;
-    }
-
-    if (loopCount >= MAX_LOOPS) {
-      const redTitles = new Set(
-        safetyAudits
-          .filter((a) => a.traffic_light === 'RED')
-          .map((a) => a.item.toLowerCase())
-      );
-
-      currentProposals = currentProposals.map((p) => ({
-        ...p,
-        recommendations: p.recommendations.filter(
-          (r) => !redTitles.has(r.title.toLowerCase())
-        ),
-      }));
-
-      console.warn(`[Orchestrator] Circuit breaker reached MAX_LOOPS (${MAX_LOOPS}). ${redTitles.size} item RED dibuang otomatis.`);
-      break;
-    }
-
-    const redTitles = new Set(
-      safetyAudits
-        .filter((a) => a.traffic_light === 'RED')
-        .map((a) => a.item.toLowerCase())
-    );
-
-    currentProposals = currentProposals.map((p) => ({
-      ...p,
-      recommendations: p.recommendations.filter(
-        (r) => !redTitles.has(r.title.toLowerCase())
-      ),
+  // Derive deterministic traffic-light safety_audit directly from Council V2 drug interaction matrix
+  const safetyAudits: SafetyAuditItem[] =
+    synthesis.council_v2.practitioner_protocol.drug_interaction_check.alerts.map((alert) => ({
+      item: alert.medication || 'Audit Keamanan Terapi',
+      traffic_light:
+        alert.risk_level === 'KONTRAINDIKASI'
+          ? 'RED'
+          : alert.risk_level === 'PERHATIAN'
+          ? 'YELLOW'
+          : 'GREEN',
+      reason: `${alert.herbal_guidance} ${alert.therapy_precaution}`.trim(),
     }));
-  }
-
-  // 4. DEWAN PAKAR AI V2 ENGINE (Grounded 4-Pillar Clinical Knowledge + Dual Output + Guard)
-  const synthesis = await runCouncilEngine(ctx);
 
   return {
     status: 'DRAFT_REVIEW',
@@ -164,11 +118,13 @@ export async function runClinicalOrchestrator(
     patient_guide: synthesis.patient_guide,
     council_v2: synthesis.council_v2,
     meta: {
-      loops_executed: loopCount,
+      loops_executed: 1,
       model_used: synthesis.model_used,
       total_cost_idr: 0,
       generation_source: synthesis.generation_source,
+      source: synthesis.source,
       fallback_reason: synthesis.fallback_reason || null,
+      elapsed_ms: Date.now() - startedAt,
     },
   };
 }

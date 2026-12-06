@@ -10,6 +10,10 @@
  * 4. Kompatibilitas parsing JSON Dewan Pakar AI V2 & backward-compatibility data pasien lama tanpa asesmen baru
  */
 
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { z } from 'zod';
 import {
   selectClinicalKnowledgeContext,
   evaluateClinicalRedFlags,
@@ -22,7 +26,15 @@ import {
   extractAssessmentFromContext,
 } from '../src/lib/ai/council-engine.ts';
 import { runClinicalOrchestrator } from '../src/lib/agents/orchestrator.ts';
-import { cleanAndParseJSON } from '../src/lib/gemini/client.ts';
+import {
+  cleanAndParseJSON,
+  callGeminiJSON,
+  resetModelCache,
+} from '../src/lib/gemini/client.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, '..');
 
 // Ensure deterministic offline execution in test suite (no external Gemini quota burn)
 const prevGeminiKey = process.env.GEMINI_API_KEY;
@@ -478,6 +490,207 @@ assert(
   PRACTITIONER_OFFICIAL_IDENTITY.includes('Ahmad Jawahir Zain, CHt') &&
     !PRACTITIONER_OFFICIAL_IDENTITY.toLowerCase().includes('dokter'),
   'Identitas resmi praktisi sesuai gelar CHt dan bebas kata dokter'
+);
+
+// -----------------------------------------------------------------------------
+// SUITE 7: ANTI-504 SERVERLESS CONFIG, TIME BUDGET, MAX CANDIDATES & FALLBACK
+// -----------------------------------------------------------------------------
+console.log('\n\x1b[36m[TEST SUITE 7] Anti-504 Config, Total Budget, Max Candidates & Non-Hanging Fallback\x1b[0m');
+
+const synthesizeRouteSrc = fs.readFileSync(
+  path.join(rootDir, 'src', 'app', 'api', 'agents', 'synthesize', 'route.ts'),
+  'utf8'
+);
+assert(
+  /export\s+const\s+runtime\s*=\s*['"]nodejs['"]/.test(synthesizeRouteSrc),
+  "src/app/api/agents/synthesize/route.ts mengekspor runtime = 'nodejs'"
+);
+assert(
+  /export\s+const\s+maxDuration\s*=\s*60\b/.test(synthesizeRouteSrc),
+  'src/app/api/agents/synthesize/route.ts mengekspor maxDuration = 60'
+);
+
+const vercelConfig = JSON.parse(
+  fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8')
+);
+const vercelMaxDur = vercelConfig?.functions?.['src/app/api/**/*']?.maxDuration ?? 0;
+assert(
+  vercelMaxDur >= 60,
+  `vercel.json menyetel maxDuration >= 60 detik (tercatat: ${vercelMaxDur}s)`
+);
+
+// Test callGeminiJSON respects maxCandidates, disableThinking 400 retry, and totalBudgetMs
+const originalFetch = globalThis.fetch;
+process.env.GEMINI_API_KEY = 'mock-anti-504-test-key';
+resetModelCache();
+
+// 7A. Verify maxCandidates = 2 stops after 2 candidates even when 5 models exist
+let attemptCount7A = 0;
+globalThis.fetch = async (url, init) => {
+  const urlStr = String(url);
+  if (!urlStr.includes('generativelanguage.googleapis.com')) {
+    return new Response(JSON.stringify({}), { status: 200 });
+  }
+  if (urlStr.includes('/models?key=')) {
+    return new Response(
+      JSON.stringify({
+        models: [
+          { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-2.0-flash', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-2.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent'] },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+  attemptCount7A++;
+  return new Response(JSON.stringify({ error: { code: 503, message: 'Overloaded' } }), {
+    status: 503,
+  });
+};
+
+let threwMaxCandidatesErr = false;
+try {
+  await callGeminiJSON({
+    prompt: 'Test maxCandidates',
+    tier: 'flash',
+    preferFast: true,
+    maxCandidates: 2,
+    totalBudgetMs: 12000,
+    timeoutMs: 3000,
+    schema: z.object({ ok: z.boolean() }),
+    endpoint: 'test-anti-504',
+    agentName: 'test-max-candidates',
+  });
+} catch {
+  threwMaxCandidatesErr = true;
+}
+assert(
+  threwMaxCandidatesErr && attemptCount7A === 2,
+  `callGeminiJSON menghormati maxCandidates = 2 (percobaan: ${attemptCount7A})`
+);
+
+// 7B. Verify disableThinking sends thinkingConfig and retries once without it on HTTP 400
+resetModelCache();
+let thinkingPayloads = [];
+globalThis.fetch = async (url, init) => {
+  const urlStr = String(url);
+  if (!urlStr.includes('generativelanguage.googleapis.com')) {
+    return new Response(JSON.stringify({}), { status: 200 });
+  }
+  if (urlStr.includes('/models?key=')) {
+    return new Response(
+      JSON.stringify({
+        models: [
+          { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+  const parsedBody = JSON.parse(String(init?.body || '{}'));
+  const hasThinking = Boolean(parsedBody?.generationConfig?.thinkingConfig);
+  thinkingPayloads.push(hasThinking);
+  if (hasThinking) {
+    return new Response(
+      JSON.stringify({ error: { code: 400, message: 'Unknown name thinkingConfig' } }),
+      { status: 400 }
+    );
+  }
+  return new Response(
+    JSON.stringify({
+      candidates: [{ content: { parts: [{ text: '{"ok": true}' }] } }],
+      usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } }
+  );
+};
+
+const retryThinkingRes = await callGeminiJSON({
+  prompt: 'Test thinkingConfig retry',
+  tier: 'flash',
+  preferFast: true,
+  disableThinking: true,
+  maxCandidates: 2,
+  totalBudgetMs: 12000,
+  timeoutMs: 3000,
+  schema: z.object({ ok: z.boolean() }),
+  endpoint: 'test-anti-504',
+  agentName: 'test-thinking-retry',
+});
+assert(
+  retryThinkingRes.data.ok === true &&
+    thinkingPayloads.length === 2 &&
+    thinkingPayloads[0] === true &&
+    thinkingPayloads[1] === false,
+  'disableThinking mengirim thinkingConfig: { thinkingBudget: 0 } dan otomatis retry sekali tanpa thinkingConfig saat HTTP 400'
+);
+
+// 7C. Simulate hung/slow Gemini -> runCouncilEngine respects totalBudgetMs and returns valid grounded fallback without hanging
+resetModelCache();
+let slowCallCount = 0;
+globalThis.fetch = async (url, init) => {
+  const urlStr = String(url);
+  if (!urlStr.includes('generativelanguage.googleapis.com')) {
+    return new Response(JSON.stringify({}), { status: 200 });
+  }
+  if (urlStr.includes('/models?key=')) {
+    return new Response(
+      JSON.stringify({
+        models: [
+          { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+          { name: 'models/gemini-2.0-flash', supportedGenerationMethods: ['generateContent'] },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+  slowCallCount++;
+  return await new Promise((_, reject) => {
+    const sig = init?.signal;
+    if (sig) {
+      if (sig.aborted) {
+        const err = new Error('The operation was aborted.');
+        err.name = 'AbortError';
+        reject(err);
+        return;
+      }
+      sig.addEventListener('abort', () => {
+        const err = new Error('The operation was aborted.');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    }
+  });
+};
+
+const slowStart = Date.now();
+const slowFallbackResult = await runCouncilEngine(profileSciaticaCtx, {
+  totalBudgetMs: 6200, // Tight budget: attempt 1 aborts at ~5.2s, remaining < 5s -> immediate grounded fallback!
+});
+const slowElapsedMs = Date.now() - slowStart;
+
+globalThis.fetch = originalFetch;
+delete process.env.GEMINI_API_KEY;
+resetModelCache();
+
+assert(
+  slowElapsedMs < 8000 &&
+    slowCallCount === 1 &&
+    slowFallbackResult.source === 'grounded_fallback' &&
+    slowFallbackResult.generation_source === 'LOCAL_FALLBACK' &&
+    slowFallbackResult.council_v2.practitioner_protocol.session_execution_plan.length >= 2,
+  `runCouncilEngine menghormati totalBudgetMs saat Gemini hang & langsung kembali dengan grounded_fallback valid (${slowElapsedMs}ms, percobaan=${slowCallCount})`
+);
+
+const slowFallbackBlob = JSON.stringify(slowFallbackResult.council_v2).toLowerCase();
+assert(
+  !/dokter\s+ahmad|dr\.\s*ahmad|sebagai\s+dokter/i.test(slowFallbackBlob) &&
+    !slowFallbackBlob.includes('sembuh 100%') &&
+    !slowFallbackResult.council_v2.patient_recovery_guide.wa_summary_text.includes('https://'),
+  'Grounded fallback pasca timeout tetap lolos 100% guard kepatuhan (0 dokter, 0 sembuh 100%, WA bebas https://)'
 );
 
 // Restore env

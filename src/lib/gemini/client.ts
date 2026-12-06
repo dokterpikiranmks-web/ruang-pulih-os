@@ -39,8 +39,10 @@ export const EXCLUDED_MODEL_KEYWORDS = [
 ];
 
 const DISCOVERY_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const DISCOVERY_FETCH_TIMEOUT_MS = 4000; // 4s strict timeout for ListModels discovery
 const VERIFIED_MODEL_TTL_MS = 60 * 60 * 1000;  // 1 hour
 const UNHEALTHY_COOLDOWN_MS = 30 * 60 * 1000;  // 30 minutes cooldown
+const MIN_REMAINING_BUDGET_MS = 5000; // Stop trying new candidates when < 5s budget remains
 
 // Cooldown map: modelName -> cooldownExpiryTimestamp
 const unhealthyModels = new Map<string, number>();
@@ -281,7 +283,8 @@ export function setVerifiedActiveModel(tier: ModelTier, modelName: string): void
  */
 export async function discoverModelCandidates(
   tier: ModelTier = 'flash',
-  apiKeyOverride?: string
+  apiKeyOverride?: string,
+  timeoutMs: number = DISCOVERY_FETCH_TIMEOUT_MS
 ): Promise<string[]> {
   const now = Date.now();
   if (
@@ -294,29 +297,39 @@ export async function discoverModelCandidates(
 
   const apiKey = apiKeyOverride || process.env.GEMINI_API_KEY;
 
-  // Safe fallback candidate lists if unconfigured or API fails
+  // Safe fallback candidate lists if unconfigured or ListModels is slow/fails
   const safeFlashFallbacks = [
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
     'gemini-2.5-flash',
+    'gemini-2.0-flash',
+    'gemini-3-flash-preview',
     'gemini-flash-latest',
   ];
   const safeProFallbacks = [
-    'gemini-3.1-pro-preview',
     'gemini-2.5-pro',
+    'gemini-3.1-pro-preview',
     'gemini-pro-latest',
-    'gemini-3.6-flash',
+    'gemini-2.5-flash',
   ];
 
   if (!apiKey) {
     return tier === 'flash' ? safeFlashFallbacks : safeProFallbacks;
   }
 
+  const discoveryTimeoutMs = Math.max(500, Math.min(timeoutMs, DISCOVERY_FETCH_TIMEOUT_MS));
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), discoveryTimeoutMs);
+
   try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`, {
-      method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
-    });
+    let res: Response;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`, {
+        method: 'GET',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!res.ok) {
       console.warn(`[Gemini Client] ListModels API returned ${res.status}. Using fallback candidates.`);
@@ -399,19 +412,33 @@ export async function discoverModelCandidates(
 export async function getPrioritizedCandidateList(
   tier: ModelTier = 'flash',
   apiKeyOverride?: string,
-  preferFast: boolean = false
+  preferFast: boolean = false,
+  discoveryTimeoutMs: number = DISCOVERY_FETCH_TIMEOUT_MS
 ): Promise<string[]> {
-  const discovered = await discoverModelCandidates(tier, apiKeyOverride);
+  const discovered = await discoverModelCandidates(tier, apiKeyOverride, discoveryTimeoutMs);
   const verifiedActive = getVerifiedActiveModel(tier);
 
   let ordered = [...discovered];
   if (preferFast && tier === 'flash') {
-    const fastLite = ordered.filter((m) => m.includes('flash-lite'));
-    const previewOrOtherFlash = ordered.filter((m) => !m.includes('flash-lite'));
-    ordered = [...fastLite, ...previewOrOtherFlash];
+    const scoreFastFlash = (modelName: string): number => {
+      const lower = modelName.toLowerCase();
+      if (lower.includes('pro')) return 90;
+      if (lower === 'gemini-2.5-flash') return 1;
+      if (lower === 'gemini-2.0-flash') return 2;
+      if (/^gemini-3(?:\.\d+)?-flash(?:$|-preview)/.test(lower)) return 3;
+      if (lower.includes('flash-lite')) return 4;
+      if (lower.includes('flash') && !lower.includes('latest')) return 5;
+      if (lower.includes('flash')) return 6;
+      return 50;
+    };
+    ordered.sort((a, b) => scoreFastFlash(a) - scoreFastFlash(b) || compareModelPriority(a, b));
   }
 
-  if (verifiedActive && ordered.includes(verifiedActive)) {
+  if (
+    verifiedActive &&
+    ordered.includes(verifiedActive) &&
+    !(preferFast && verifiedActive.toLowerCase().includes('pro'))
+  ) {
     ordered = [verifiedActive, ...ordered.filter((m) => m !== verifiedActive)];
   }
 
@@ -472,7 +499,17 @@ export interface CallGeminiJSONOptions<T> {
   temperature?: number;
   maxOutputTokens?: number;
   timeoutMs?: number;
+  totalBudgetMs?: number;
+  maxCandidates?: number;
+  disableThinking?: boolean;
   preferFast?: boolean;
+}
+
+/**
+ * Returns true if the Gemini model belongs to the 2.5 or 3.x thinking-capable series.
+ */
+export function supportsThinkingConfig(modelName: string): boolean {
+  return /gemini-(?:2\.5|3(?:\.\d+)?)/i.test(modelName);
 }
 
 export interface GeminiJSONResponse<T> {
@@ -502,15 +539,41 @@ export async function callGeminiJSON<T>(
     throw new Error('GEMINI_API_KEY is not configured in environment variables.');
   }
 
+  const startedAt = Date.now();
+  const hasBudget = typeof options.totalBudgetMs === 'number' && options.totalBudgetMs > 0;
+  const deadlineAt = hasBudget ? startedAt + (options.totalBudgetMs as number) : null;
+
+  if (deadlineAt !== null && deadlineAt - Date.now() < MIN_REMAINING_BUDGET_MS) {
+    throw new Error(
+      `Gemini total time budget exhausted before start (${Math.max(0, deadlineAt - Date.now())}ms left)`
+    );
+  }
+
   const tier = options.tier || 'flash';
+  const maxCandidates = Math.max(1, Math.min(options.maxCandidates ?? 10, 10));
+  const discoveryTimeoutMs =
+    deadlineAt !== null
+      ? Math.max(500, Math.min(DISCOVERY_FETCH_TIMEOUT_MS, deadlineAt - Date.now() - MIN_REMAINING_BUDGET_MS))
+      : DISCOVERY_FETCH_TIMEOUT_MS;
 
   // Build candidate chain
   let candidatesToTry: string[] = [];
   if (options.modelOverride) {
-    const fallbacks = await getPrioritizedCandidateList(tier, apiKey, Boolean(options.preferFast));
-    candidatesToTry = Array.from(new Set([options.modelOverride, ...fallbacks])).slice(0, 10);
+    const fallbacks = await getPrioritizedCandidateList(
+      tier,
+      apiKey,
+      Boolean(options.preferFast),
+      discoveryTimeoutMs
+    );
+    candidatesToTry = Array.from(new Set([options.modelOverride, ...fallbacks])).slice(0, maxCandidates);
   } else {
-    candidatesToTry = await getPrioritizedCandidateList(tier, apiKey, Boolean(options.preferFast));
+    const discovered = await getPrioritizedCandidateList(
+      tier,
+      apiKey,
+      Boolean(options.preferFast),
+      discoveryTimeoutMs
+    );
+    candidatesToTry = discovered.slice(0, maxCandidates);
   }
 
   const contents = options.contents || [
@@ -519,7 +582,7 @@ export async function callGeminiJSON<T>(
     },
   ];
 
-  const payload = {
+  const buildPayload = (applyDisableThinking: boolean) => ({
     contents,
     systemInstruction: options.systemInstruction
       ? {
@@ -530,29 +593,73 @@ export async function callGeminiJSON<T>(
       responseMimeType: 'application/json',
       temperature: options.temperature ?? 0.2,
       ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
+      ...(applyDisableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     },
+  });
+
+  const executeFetchWithTimeout = async (
+    url: string,
+    bodyPayload: Record<string, unknown>,
+    attemptTimeoutMs: number
+  ): Promise<Response> => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), attemptTimeoutMs);
+    try {
+      return await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
   };
 
   const skippedModels: string[] = [];
+  const perAttemptTimeoutMs = options.timeoutMs ?? 15000;
 
   for (const candidateModel of candidatesToTry) {
+    if (deadlineAt !== null) {
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs < MIN_REMAINING_BUDGET_MS) {
+        skippedModels.push(`${candidateModel} (budget exhausted: ${Math.max(0, remainingMs)}ms left)`);
+        break;
+      }
+    }
+
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent?key=${apiKey}`;
 
-      const controller = new AbortController();
-      const candidateTimeoutMs = options.timeoutMs ?? 15000;
-      const timeoutId = setTimeout(() => controller.abort(), candidateTimeoutMs);
+      const getAttemptTimeout = (): number => {
+        if (deadlineAt === null) return perAttemptTimeoutMs;
+        const remainingMs = deadlineAt - Date.now();
+        return Math.max(1000, Math.min(perAttemptTimeoutMs, remainingMs - 1000));
+      };
 
-      let response: Response;
-      try {
-        response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeoutId);
+      const shouldDisableThinking =
+        Boolean(options.disableThinking) && supportsThinkingConfig(candidateModel);
+
+      let response = await executeFetchWithTimeout(
+        url,
+        buildPayload(shouldDisableThinking),
+        getAttemptTimeout()
+      );
+
+      // If API rejects thinkingConfig with HTTP 400 on a specific model, retry once without thinkingConfig
+      if (!response.ok && response.status === 400 && shouldDisableThinking) {
+        const errBody400 = await response.text();
+        const remainingForRetry = deadlineAt !== null ? deadlineAt - Date.now() : perAttemptTimeoutMs;
+        if (remainingForRetry >= MIN_REMAINING_BUDGET_MS) {
+          console.warn(
+            `[Gemini Client] Model ${candidateModel} returned 400 with thinkingConfig (${errBody400.slice(0, 120)}). Retrying once without thinkingConfig.`
+          );
+          response = await executeFetchWithTimeout(url, buildPayload(false), getAttemptTimeout());
+        } else {
+          markModelUnhealthy(candidateModel);
+          skippedModels.push(`${candidateModel} (400 thinkingConfig; insufficient budget to retry)`);
+          break;
+        }
       }
 
       if (!response.ok) {
@@ -611,18 +718,21 @@ export async function callGeminiJSON<T>(
       const outputTokens = result.usageMetadata?.candidatesTokenCount || 0;
       const costIdr = calculateCostIDR(inputTokens, outputTokens, tier);
 
-      // Record ai_usage_logs with ACTUAL model used
+      // Record ai_usage_logs with ACTUAL model used (bounded to 1500ms so logging never stalls response)
       try {
         const admin = createAdminClient();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await (admin.from('ai_usage_logs') as any).insert({
-          endpoint: options.endpoint,
-          agent_name: options.agentName || 'gemini-core',
-          model_name: candidateModel,
-          input_tokens: inputTokens,
-          output_tokens: outputTokens,
-          cost_idr: costIdr,
-        });
+        await Promise.race([
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (admin.from('ai_usage_logs') as any).insert({
+            endpoint: options.endpoint,
+            agent_name: options.agentName || 'gemini-core',
+            model_name: candidateModel,
+            input_tokens: inputTokens,
+            output_tokens: outputTokens,
+            cost_idr: costIdr,
+          }),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
       } catch (logErr) {
         console.warn('[Gemini Client] Failed to record ai_usage_log to database (fail-safe):', logErr);
       }

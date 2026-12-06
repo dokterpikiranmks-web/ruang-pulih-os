@@ -96,7 +96,9 @@ export const ClinicalConsensusOutputSchema = z.object({
     model_used: z.string(),
     total_cost_idr: z.number(),
     generation_source: z.enum(['GEMINI_LIVE', 'LOCAL_FALLBACK']).default('LOCAL_FALLBACK'),
+    source: z.enum(['gemini_live', 'grounded_fallback']).optional(),
     fallback_reason: z.string().optional().nullable(),
+    elapsed_ms: z.number().optional(),
   }),
 });
 export type ClinicalConsensusOutput = z.infer<typeof ClinicalConsensusOutputSchema>;

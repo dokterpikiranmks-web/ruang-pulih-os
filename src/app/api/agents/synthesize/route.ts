@@ -7,8 +7,13 @@ import type { PatientContext } from '@/lib/agents/agent0-gatekeeper';
 import type { ClinicAssessmentData } from '@/lib/ai/clinical-knowledge';
 import { stripServiceMetaTag } from '@/lib/utils/service-meta';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60; // Extend Vercel / serverless runtime execution timeout to 60s
+
+const TOTAL_WALL_CLOCK_BUDGET_MS = 42_000;
+const DB_SAVE_RESERVE_MS = 4_000;
+const MAX_AI_BUDGET_MS = 38_000;
 
 const SynthesizeRequestSchema = z.object({
   patient_id: z.string().uuid('ID Pasien tidak valid'),
@@ -17,27 +22,14 @@ const SynthesizeRequestSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  const startedAt = Date.now();
   try {
     const json = await request.json();
     const payload = SynthesizeRequestSchema.parse(json);
 
     const admin = createAdminClient();
 
-    // 1. Fetch patient profile
-    const { data: patient, error: patientError } = await admin
-      .from('patients')
-      .select('id, full_name, age, whatsapp, address, magic_token, pin_last4')
-      .eq('id', payload.patient_id)
-      .single();
-
-    if (patientError || !patient) {
-      return NextResponse.json(
-        { error: 'Data pasien tidak ditemukan.', code: 'PATIENT_NOT_FOUND' },
-        { status: 404 }
-      );
-    }
-
-    // 2. Fetch intake data (if available)
+    // 1. Fetch patient profile, latest intake, and latest appointment/triage in PARALLEL
     let intakeQuery = admin
       .from('patient_intakes')
       .select('*')
@@ -47,19 +39,32 @@ export async function POST(request: Request) {
       intakeQuery = intakeQuery.eq('id', payload.intake_id);
     }
 
-    const { data: intake } = await intakeQuery
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const [
+      { data: patient, error: patientError },
+      { data: intake },
+      { data: appointment },
+    ] = await Promise.all([
+      admin
+        .from('patients')
+        .select('id, full_name, age, whatsapp, address, magic_token, pin_last4')
+        .eq('id', payload.patient_id)
+        .single(),
+      intakeQuery.order('created_at', { ascending: false }).limit(1).maybeSingle(),
+      admin
+        .from('appointments')
+        .select('id, lead_id, package_type, notes, leads_triage(*)')
+        .eq('patient_id', payload.patient_id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
 
-    // 3. Fetch latest appointment & lead triage data (if available)
-    const { data: appointment } = await admin
-      .from('appointments')
-      .select('id, lead_id, package_type, notes, leads_triage(*)')
-      .eq('patient_id', payload.patient_id)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    if (patientError || !patient) {
+      return NextResponse.json(
+        { error: 'Data pasien tidak ditemukan.', code: 'PATIENT_NOT_FOUND' },
+        { status: 404 }
+      );
+    }
 
     const lead = appointment?.leads_triage as unknown as {
       complaint_category?: string;
@@ -127,10 +132,26 @@ export async function POST(request: Request) {
 
     const confidenceScore = storedClinicAssessment ? 95 : intake?.confidence_score || 85;
 
-    // 5. Run Clinical Orchestrator (Upgraded Dewan Pakar AI V2)
+    // 5. Run Single-Pass Clinical Orchestrator (Dewan Pakar AI V2) within strict 42s wall-clock budget
+    const elapsedBeforeAi = Date.now() - startedAt;
+    const aiBudgetMs = Math.max(
+      0,
+      Math.min(MAX_AI_BUDGET_MS, TOTAL_WALL_CLOCK_BUDGET_MS - elapsedBeforeAi - DB_SAVE_RESERVE_MS)
+    );
+
     const consensusOutput = await runClinicalOrchestrator(ctx, {
       confidence_score: confidenceScore,
+      total_budget_ms: aiBudgetMs,
     });
+
+    const resolvedSource =
+      consensusOutput.meta.source ||
+      (consensusOutput.meta.generation_source === 'GEMINI_LIVE'
+        ? 'gemini_live'
+        : 'grounded_fallback');
+    const totalElapsedMs = Date.now() - startedAt;
+    consensusOutput.meta.source = resolvedSource;
+    consensusOutput.meta.elapsed_ms = totalElapsedMs;
 
     // 6. Save result to clinical_protocols table with status = 'DRAFT_REVIEW'
     // Backward-compatible JSON: store phases, patient_guide, council_v2, and meta inside final_protocol_json
@@ -140,8 +161,10 @@ export async function POST(request: Request) {
       council_v2: consensusOutput.council_v2 || null,
       meta: {
         generation_source: consensusOutput.meta.generation_source,
+        source: resolvedSource,
         model_used: consensusOutput.meta.model_used,
         fallback_reason: consensusOutput.meta.fallback_reason || null,
+        elapsed_ms: totalElapsedMs,
       },
     };
 
@@ -170,6 +193,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
+      source: resolvedSource,
+      elapsed_ms: Date.now() - startedAt,
       protocol_id: savedProtocol?.id || null,
       protocol: consensusOutput,
     });
