@@ -12,10 +12,16 @@ import {
   TrendingDown,
   FileText,
   Sparkles,
+  CalendarPlus,
+  Calendar,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
-import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
+import { parseAppointmentServiceMeta, type ServicePackageKey, type SessionFormat } from '@/lib/utils/service-meta';
+import {
+  extractCleanComplaint,
+  isAppointmentCancelled,
+} from '@/lib/appointments/repeat-booking';
 import {
   type ClinicAssessmentData,
   parseBloodPressureString,
@@ -24,6 +30,9 @@ import type { ClinicalConsensusOutput } from '@/lib/agents/types';
 import type { CouncilV2Payload } from '@/lib/ai/council-engine';
 import FastClinicAssessmentForm from '@/components/admin/FastClinicAssessmentForm';
 import CouncilResultViewer from '@/components/admin/CouncilResultViewer';
+import QuickFollowUpBookingModal, {
+  type PreselectedRepeatPatient,
+} from '@/components/admin/QuickFollowUpBookingModal';
 
 interface ProgressLogRecord {
   id: string;
@@ -58,6 +67,10 @@ export default function PatientExaminationRoomPage({
   const [intake, setIntake] = useState<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [appointment, setAppointment] = useState<any>(null);
+  const [activeVisitCount, setActiveVisitCount] = useState<number>(1);
+  const [lastServiceKey, setLastServiceKey] = useState<ServicePackageKey>('SINGLE_150K');
+  const [lastSessionFormat, setLastSessionFormat] = useState<SessionFormat>('OFFLINE');
+  const [isFollowUpModalOpen, setIsFollowUpModalOpen] = useState(false);
   const [confidenceScore, setConfidenceScore] = useState<number>(60);
   const [progressLogs, setProgressLogs] = useState<ProgressLogRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -110,16 +123,17 @@ export default function PatientExaminationRoomPage({
       const itk: any = rawItk;
       setIntake(itk);
 
-      // 3. Fetch Latest Appointment & Triage (for prefilling chief complaint & service type)
-      const { data: rawAppt } = await supabase
+      // 3. Fetch All Appointments for Patient (to compute accurate visit_count & latest prefill)
+      const { data: rawAppts } = await supabase
         .from('appointments')
         .select('*, leads_triage(*)')
         .eq('patient_id', patientId)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        .order('slot_start', { ascending: false });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const appt: any = rawAppt;
+      const allAppts = (rawAppts || []) as any[];
+      const nonCancelledAppts = allAppts.filter((a) => !isAppointmentCancelled(a));
+      setActiveVisitCount(nonCancelledAppts.length);
+      const appt = nonCancelledAppts[0] || allAppts[0] || null;
       setAppointment(appt);
 
       // Build smart prefilled ClinicAssessmentData from existing DB records
@@ -131,14 +145,15 @@ export default function PatientExaminationRoomPage({
           })
         : null;
 
-      const cleanBookingNote = [
-        appt?.leads_triage?.complaint_category || '',
-        serviceMeta?.cleanNotes
-          ? serviceMeta.cleanNotes.replace(/\[Intake AI[^\]]*\]/gi, '').trim()
-          : '',
-      ]
-        .filter(Boolean)
-        .join(' — ');
+      if (serviceMeta) {
+        setLastServiceKey(serviceMeta.serviceKey);
+        setLastSessionFormat(serviceMeta.format);
+      }
+
+      const cleanBookingNote = extractCleanComplaint({
+        appointmentNotes: appt?.notes,
+        leadComplaint: appt?.leads_triage?.complaint_category,
+      });
       setBookingPrefillNote(cleanBookingNote);
 
       const vitals = (itk?.practitioner_vitals_json || {}) as Record<string, unknown>;
@@ -545,14 +560,27 @@ export default function PatientExaminationRoomPage({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleCopyMagicLink}
-              className="inline-flex items-center gap-2 rounded-xl border border-klinik-border bg-gray-50 px-3.5 py-2 text-xs font-bold text-klinik-primary hover:bg-gray-100 self-start sm:self-auto"
-            >
-              <Copy className="h-3.5 w-3.5 text-klinik-gold" />
-              <span>{copiedLink ? 'Link + PIN Tersalin!' : 'Salin Link Portal + PIN'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              {patient?.whatsapp && (
+                <button
+                  type="button"
+                  onClick={() => setIsFollowUpModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-800 transition"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5 text-klinik-gold" />
+                  <span>+ Jadwal Sesi Berikutnya</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleCopyMagicLink}
+                className="inline-flex items-center gap-2 rounded-xl border border-klinik-border bg-gray-50 px-3.5 py-2 text-xs font-bold text-klinik-primary hover:bg-gray-100"
+              >
+                <Copy className="h-3.5 w-3.5 text-klinik-gold" />
+                <span>{copiedLink ? 'Link + PIN Tersalin!' : 'Salin Link Portal + PIN'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Optional Booking / Pre-visit Summary Strip (Informational only — never blocks!) */}
@@ -605,6 +633,34 @@ export default function PatientExaminationRoomPage({
             onRegenerate={() => executeCouncilSynthesis(initialAssessment)}
             onPublish={handlePublishProtocol}
           />
+        )}
+
+        {/* QUICK FOLLOW-UP BOOKING CTA CARD (Bottom of Examination Result — Hidden on Print) */}
+        {patient?.whatsapp && (
+          <div className="rounded-2xl border-2 border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-teal-50 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Calendar className="h-4 w-4 text-emerald-700" />
+                <h3 className="text-sm font-extrabold text-klinik-primary">
+                  Sesi Selesai? Kunci Jadwal Kontrol Sesi ke-{activeVisitCount + 1} Sekarang
+                </h3>
+                <span className="rounded-full bg-teal-100 border border-teal-200 px-2 py-0.5 text-[10px] font-bold text-teal-900">
+                  {activeVisitCount}x Kunjungan Tercatat
+                </span>
+              </div>
+              <p className="text-xs text-gray-600">
+                Data nama, WA, layanan, dan keluhan <strong>{patient.full_name}</strong> sudah otomatis terisi — tinggal pilih tanggal (+4/+7 hari WITA) & jam kosong dalam 5 detik.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsFollowUpModalOpen(true)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-klinik-primary px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-klinik-primaryLight transition shrink-0"
+            >
+              <CalendarPlus className="h-4 w-4 text-klinik-gold" />
+              <span>+ Jadwal Sesi Berikutnya</span>
+            </button>
+          </div>
         )}
 
         {/* HOME PROGRESS MONITORING SECTION (Hidden on Print) */}
@@ -875,6 +931,33 @@ export default function PatientExaminationRoomPage({
           </div>
         </div>
       </div>
+
+      {/* Quick Follow-Up Booking Modal (Mode 1: Locked to Current Patient) */}
+      {patient && (
+        <QuickFollowUpBookingModal
+          isOpen={isFollowUpModalOpen}
+          defaultDaysAhead={4}
+          preselectedPatient={
+            {
+              id: patient.id,
+              full_name: patient.full_name,
+              wa_number: patient.whatsapp || '',
+              age: patient.age ?? null,
+              address: patient.address ?? null,
+              visit_count: activeVisitCount,
+              last_service_type: lastServiceKey,
+              last_session_format: lastSessionFormat,
+              last_complaint:
+                initialAssessment.chief_complaint_note || bookingPrefillNote || '',
+              last_visit_date: appointment?.slot_start || null,
+            } satisfies PreselectedRepeatPatient
+          }
+          onClose={() => setIsFollowUpModalOpen(false)}
+          onSuccess={() => {
+            fetchPatientData();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -93,6 +93,19 @@ export function getTrafficSourceBadge(source: {
   utm_content?: string | null;
   notes?: string | null;
 }): { label: string; bgClass: string; textClass: string; borderClass: string } {
+  // Repeat patient follow-up booking from /admin
+  const isRepeatFollowUp =
+    source.utm_source === 'Repeat Pasien' || source.utm_campaign === 'admin_followup';
+
+  if (isRepeatFollowUp) {
+    return {
+      label: 'Repeat Pasien',
+      bgClass: 'bg-teal-100',
+      textClass: 'text-teal-800',
+      borderClass: 'border-teal-200',
+    };
+  }
+
   // Check if manual booking via WhatsApp or admin
   const isManual =
     source.utm_source === 'Manual WA' ||

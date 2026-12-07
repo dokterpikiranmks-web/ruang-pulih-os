@@ -25,6 +25,7 @@ import {
   type SessionFormat,
 } from '@/lib/utils/service-meta';
 import { buildManualWaUrl } from '@/lib/wa/fonnte';
+import { parseSessionPackageTag } from '@/lib/appointments/repeat-booking';
 import type { WATriggerType } from '@/types/database';
 
 export const POST_REVIEW_DELAY_HOURS = 3;
@@ -103,6 +104,9 @@ export function buildBookingTicketMessage(params: {
   packageType?: string | null;
   notes?: string | null;
   sessionFormat?: SessionFormat;
+  isPackageSession?: boolean;
+  packageNote?: string | null;
+  visitNumber?: number | null;
   appUrl?: string;
   gmapsUrl?: string;
 }): BookingTicketMessages {
@@ -117,6 +121,18 @@ export function buildBookingTicketMessage(params: {
         slot_start: params.slotStart,
       });
 
+  const parsedSessionMeta = parseSessionPackageTag(params.notes);
+  const isPackageSession =
+    params.isPackageSession === true || parsedSessionMeta.isPackageSession;
+  const resolvedVisitNumber =
+    typeof params.visitNumber === 'number' && params.visitNumber >= 1
+      ? params.visitNumber
+      : parsedSessionMeta.visitNumber;
+  const resolvedPackageNote = (params.packageNote || parsedSessionMeta.packageNote || '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\b(dokter|kedokteran)\b/gi, 'praktisi')
+    .trim();
+
   const baseUrl = (params.appUrl || process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com').replace(
     /\/+$/,
     ''
@@ -130,7 +146,24 @@ export function buildBookingTicketMessage(params: {
   const ticketUrl = `${baseUrl}/#booking`;
 
   const formattedDateTime = formatWITADateTime(new Date(params.slotStart));
-  const priceText = `Rp ${meta.priceIdr.toLocaleString('id-ID')}`;
+  const priceText = isPackageSession
+    ? resolvedPackageNote
+      ? resolvedPackageNote.toLowerCase().includes('lunas')
+        ? `${resolvedPackageNote} — Tanpa Biaya Tambahan`
+        : `${resolvedPackageNote} — Sudah Lunas, Tanpa Biaya Tambahan`
+      : 'Termasuk Paket 3 Sesi — Sudah Lunas, Tanpa Biaya Tambahan'
+    : `Rp ${meta.priceIdr.toLocaleString('id-ID')}`;
+  const serviceSummaryLine = isPackageSession
+    ? `${meta.label} (${priceText})`
+    : `${meta.label} (${priceText})`;
+  const visitLineGateway =
+    resolvedVisitNumber && resolvedVisitNumber >= 2
+      ? `\n*Kunjungan:* Sesi ke-${resolvedVisitNumber} (Lanjutan)`
+      : '';
+  const visitLineManual =
+    resolvedVisitNumber && resolvedVisitNumber >= 2
+      ? `\n🔁 *Kunjungan:* Sesi ke-${resolvedVisitNumber} (Lanjutan)`
+      : '';
   const format = params.sessionFormat || meta.format;
 
   const noMobileFormNote =
@@ -139,9 +172,9 @@ export function buildBookingTicketMessage(params: {
   if (meta.category === 'HIPNOTERAPI') {
     const gatewayMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
-*Jadwal Sesi:* ${formattedDateTime}
+*Jadwal Sesi:* ${formattedDateTime}${visitLineGateway}
 *Format:* ${format === 'ONLINE' ? 'Online via Video Call' : 'Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)'}
-*Pilihan Layanan:* ${meta.label} (${priceText})
+*Pilihan Layanan:* ${serviceSummaryLine}
 
 *Catatan Sebelum Sesi:*
 - Hipnoterapi Klinis dilakukan dalam kondisi *100% sadar penuh, nyaman, dan terkendali*.
@@ -154,9 +187,9 @@ Sampai jumpa di sesi Anda!`;
 
     const manualMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
-📅 *Jadwal Sesi:* ${formattedDateTime}
+📅 *Jadwal Sesi:* ${formattedDateTime}${visitLineManual}
 📍 *Format:* ${format === 'ONLINE' ? 'Online via Video Call' : `Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (${gmapsUrl})`}
-🏷️ *Pilihan Layanan:* ${meta.label} (${priceText})
+🏷️ *Pilihan Layanan:* ${serviceSummaryLine}
 
 💡 *Catatan Sebelum Sesi:*
 - Hipnoterapi Klinis dilakukan dalam kondisi *100% sadar penuh, nyaman, dan terkendali*.
@@ -172,9 +205,9 @@ Sampai jumpa di sesi Anda!`;
 
   const gatewayMessage = `Halo *${params.fullName}*, jadwal *Totok Saraf* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
-*Jadwal Terapi:* ${formattedDateTime}
+*Jadwal Terapi:* ${formattedDateTime}${visitLineGateway}
 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)
-*Pilihan Paket:* ${meta.label} (${priceText})
+*Pilihan Paket:* ${serviceSummaryLine}
 
 *Tips Persiapan:*
 - Kenakan pakaian longgar dan nyaman (kaos & celana training).
@@ -187,10 +220,10 @@ Sampai jumpa di Ruang Pulih Makassar!`;
 
   const manualMessage = `Halo *${params.fullName}*, jadwal *Totok Saraf* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
-📅 *Jadwal Terapi:* ${formattedDateTime}
+📅 *Jadwal Terapi:* ${formattedDateTime}${visitLineManual}
 📍 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar
 🗺️ *Google Maps:* ${gmapsUrl}
-🏷️ *Pilihan Paket:* ${meta.label} (${priceText})
+🏷️ *Pilihan Paket:* ${serviceSummaryLine}
 
 💡 *Tips Persiapan:*
 - Kenakan pakaian longgar dan nyaman (kaos & celana training).

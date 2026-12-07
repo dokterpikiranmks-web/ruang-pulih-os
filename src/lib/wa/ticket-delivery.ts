@@ -45,6 +45,9 @@ export interface DeliverBookingTicketParams {
   packageType?: string | null;
   notes?: string | null;
   sessionFormat?: SessionFormat;
+  isPackageSession?: boolean;
+  packageNote?: string | null;
+  visitNumber?: number | null;
   sendWaNotification?: boolean;
   existingQueueId?: string | null;
   // Injectable overrides for deterministic unit testing
@@ -65,6 +68,9 @@ export async function deliverBookingTicketWithFallback(
     packageType: params.packageType,
     notes: params.notes,
     sessionFormat: params.sessionFormat,
+    isPackageSession: params.isPackageSession,
+    packageNote: params.packageNote,
+    visitNumber: params.visitNumber,
   });
 
   const manualWaFallbackUrl = buildManualWaUrl(normalizedPhone, ticket.manualMessage);

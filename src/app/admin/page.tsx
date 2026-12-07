@@ -25,11 +25,17 @@ import {
   BellRing,
   RefreshCw,
   Send,
+  CalendarPlus,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
 import { getTrafficSourceBadge } from '@/lib/utils/utm';
 import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
+import {
+  computeAppointmentVisitSequenceMap,
+  extractCleanComplaint,
+  parseSessionPackageTag,
+} from '@/lib/appointments/repeat-booking';
 import {
   buildManualHMinus2hWaUrl,
   buildManualPostTherapyWaUrl,
@@ -37,6 +43,9 @@ import {
 import { CLINIC_WA_DISPLAY } from '@/lib/config/clinic';
 import ManualBookingModal from '@/components/admin/ManualBookingModal';
 import EditAppointmentModal from '@/components/admin/EditAppointmentModal';
+import QuickFollowUpBookingModal, {
+  type PreselectedRepeatPatient,
+} from '@/components/admin/QuickFollowUpBookingModal';
 import WaBotControlPanel from '@/components/admin/WaBotControlPanel';
 
 interface AppointmentRecord {
@@ -57,6 +66,8 @@ interface AppointmentRecord {
     id: string;
     full_name: string;
     whatsapp: string;
+    age?: number | null;
+    address?: string | null;
     magic_token: string;
     pin_last4?: string;
   };
@@ -138,9 +149,10 @@ export default function AdminDashboardPage() {
   const [modalAmountPaid, setModalAmountPaid] = useState<number>(150000);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
-  // Manual booking and edit modals
+  // Manual booking, follow-up booking, and edit modals
   const [isManualBookingOpen, setIsManualBookingOpen] = useState(false);
   const [editingAppointment, setEditingAppointment] = useState<AppointmentRecord | null>(null);
+  const [followUpPatient, setFollowUpPatient] = useState<PreselectedRepeatPatient | null>(null);
 
   // WA Reminder Queue Status & Manual Trigger
   const [waQueueStatus, setWaQueueStatus] = useState<{
@@ -173,7 +185,7 @@ export default function AdminDashboardPage() {
       // 1. Fetch appointments with patient details and UTM attribution
       const { data: apptData, error } = await supabase
         .from('appointments')
-        .select('id, patient_id, slot_start, slot_end, package_type, status, amount_paid_idr, notes, utm_source, utm_medium, utm_campaign, utm_content, fbclid, patients(id, full_name, whatsapp, magic_token, pin_last4)')
+        .select('id, patient_id, slot_start, slot_end, package_type, status, amount_paid_idr, notes, utm_source, utm_medium, utm_campaign, utm_content, fbclid, patients(id, full_name, whatsapp, age, address, magic_token, pin_last4)')
         .order('slot_start', { ascending: false });
 
       if (error) throw error;
@@ -415,6 +427,8 @@ export default function AdminDashboardPage() {
   const isEffectiveCancelled = (a: AppointmentRecord) =>
     a.status === 'CANCELLED' ||
     (a.status === 'RESCHEDULED' && Boolean(a.notes?.includes('[DIBATALKAN]')));
+
+  const visitSequenceMap = computeAppointmentVisitSequenceMap(appointments);
 
   const filteredAppointments = appointments.filter((a) => {
     if (filterStatus === 'ALL') return true;
@@ -744,6 +758,10 @@ export default function AdminDashboardPage() {
                       utm_content: appt.utm_content,
                       notes: appt.notes,
                     });
+                    const visitSeq = visitSequenceMap[appt.id];
+                    const sessionPkgMeta = parseSessionPackageTag(appt.notes);
+                    const totalActiveVisitsForPatient = visitSeq?.totalVisits || 1;
+                    const cleanComplaint = extractCleanComplaint({ appointmentNotes: appt.notes });
 
                     return (
                       <tr key={appt.id} className="hover:bg-gray-50/50">
@@ -760,7 +778,19 @@ export default function AdminDashboardPage() {
                         </td>
 
                         <td className="py-3 px-3 font-semibold text-gray-900">
-                          <div>{appt.patients?.full_name || 'Pasien Anonim'}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{appt.patients?.full_name || 'Pasien Anonim'}</span>
+                            {visitSeq && visitSeq.visitNumber >= 2 && (
+                              <span className="inline-flex items-center rounded-full bg-teal-100 border border-teal-300 px-2 py-0.5 text-[9px] font-extrabold text-teal-900">
+                                Sesi ke-{visitSeq.visitNumber}
+                              </span>
+                            )}
+                            {sessionPkgMeta.isPackageSession && (
+                              <span className="inline-flex items-center rounded-full bg-purple-100 border border-purple-200 px-1.5 py-0.5 text-[9px] font-bold text-purple-800">
+                                Paket Lunas
+                              </span>
+                            )}
+                          </div>
                           {completedAssessmentPatients[appt.patient_id] ||
                           (appt.notes && appt.notes.includes('[Intake AI')) ? (
                             <span className="inline-flex items-center gap-1 mt-1 rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">
@@ -923,6 +953,32 @@ export default function AdminDashboardPage() {
                                 <Send className="h-3 w-3" />
                               )}
                               <span>Kirim Tiket</span>
+                            </button>
+                          )}
+
+                          {/* Quick Follow-Up Booking (+ Sesi Lagi) */}
+                          {appt.patients?.id && appt.patients?.whatsapp && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFollowUpPatient({
+                                  id: appt.patients.id,
+                                  full_name: appt.patients.full_name,
+                                  wa_number: appt.patients.whatsapp,
+                                  age: appt.patients.age ?? null,
+                                  address: appt.patients.address ?? null,
+                                  visit_count: totalActiveVisitsForPatient,
+                                  last_service_type: serviceMeta.serviceKey,
+                                  last_session_format: serviceMeta.format,
+                                  last_complaint: cleanComplaint,
+                                  last_visit_date: appt.slot_start,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-100 transition"
+                              title="Buat jadwal sesi berikutnya untuk pasien ini dalam 5 detik tanpa ketik ulang"
+                            >
+                              <CalendarPlus className="h-3 w-3" />
+                              <span>+ Sesi Lagi</span>
                             </button>
                           )}
 
@@ -1236,6 +1292,17 @@ export default function AdminDashboardPage() {
       <ManualBookingModal
         isOpen={isManualBookingOpen}
         onClose={() => setIsManualBookingOpen(false)}
+        onSuccess={() => {
+          fetchDashboardData();
+        }}
+      />
+
+      {/* Quick Repeat Follow-Up Booking Modal (Mode 1: Locked to Patient) */}
+      <QuickFollowUpBookingModal
+        isOpen={!!followUpPatient}
+        preselectedPatient={followUpPatient}
+        defaultDaysAhead={4}
+        onClose={() => setFollowUpPatient(null)}
         onSuccess={() => {
           fetchDashboardData();
         }}

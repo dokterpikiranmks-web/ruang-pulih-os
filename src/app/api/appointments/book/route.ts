@@ -1,63 +1,81 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import crypto from 'crypto';
-import { createAdminClient } from '@/lib/supabase/server';
-import { normalizeIndonesianPhone } from '@/lib/utils/phone';
+import { createAdminClient, createClient } from '@/lib/supabase/server';
 import {
   formatWITADateTime,
   getWITAParts,
   createWITAISOString,
 } from '@/lib/utils/timezone';
 import {
-  encodeServiceNotes,
   inferSlotDurationMinutes,
   SERVICE_PACKAGE_CATALOG,
   toDbPackageType,
   type ServicePackageKey,
   type SessionFormat,
 } from '@/lib/utils/service-meta';
+import {
+  countActivePatientVisits,
+  encodeRepeatBookingNotes,
+  hasActiveSlotCollision,
+  resolveOrCreatePatientForBooking,
+} from '@/lib/appointments/repeat-booking';
 import { buildPreVisitReminderInserts } from '@/lib/wa/reminders';
 import { deliverBookingTicketWithFallback } from '@/lib/wa/ticket-delivery';
 
 export const dynamic = 'force-dynamic';
 
-const BookAppointmentSchema = z.object({
-  lead_id: z.string().optional().nullable(),
-  full_name: z.string().min(2, 'Nama lengkap minimal 2 karakter'),
-  age: z.coerce.number().min(10, 'Usia minimal 10 tahun').max(100, 'Usia maksimal 100 tahun').optional().default(45),
-  whatsapp: z.string().min(8, 'Nomor WhatsApp tidak valid'),
-  address: z.string().optional().default('Makassar'),
-  complaint_summary: z.string().optional().default('Asesmen langsung di klinik'),
-  package_type: z
-    .enum([
-      'SINGLE_150K',
-      'PACKAGE_3X_400K',
-      'SINGLE_SESSION',
-      'PACKAGE_3_SESSIONS',
-      'HIPNOTERAPI_KONSULTASI',
-      'HIPNOTERAPI_LENGKAP',
-      'HIPNOTERAPI_PAKET_3',
-    ])
-    .optional()
-    .default('SINGLE_150K'),
-  service_key: z
-    .enum([
-      'SINGLE_150K',
-      'PACKAGE_3X_400K',
-      'HIPNOTERAPI_KONSULTASI',
-      'HIPNOTERAPI_LENGKAP',
-      'HIPNOTERAPI_PAKET_3',
-    ])
-    .optional(),
-  session_format: z.enum(['OFFLINE', 'ONLINE']).optional().default('OFFLINE'),
-  slot_start: z.string().min(10, 'Waktu slot tidak valid'),
-  disclaimer_accepted: z.boolean(),
-  utm_source: z.string().optional().nullable(),
-  utm_medium: z.string().optional().nullable(),
-  utm_campaign: z.string().optional().nullable(),
-  utm_content: z.string().optional().nullable(),
-  fbclid: z.string().optional().nullable(),
-});
+const BookAppointmentSchema = z
+  .object({
+    patient_id: z.string().uuid().optional().nullable(),
+    lead_id: z.string().optional().nullable(),
+    full_name: z.string().min(2, 'Nama lengkap minimal 2 karakter'),
+    age: z.coerce
+      .number()
+      .min(1, 'Usia minimal 1 tahun')
+      .max(120, 'Usia maksimal 120 tahun')
+      .optional()
+      .default(45),
+    whatsapp: z.string().min(8, 'Nomor WhatsApp tidak valid').optional(),
+    wa_number: z.string().min(8, 'Nomor WhatsApp tidak valid').optional(),
+    address: z.string().optional().default('Makassar'),
+    complaint_summary: z.string().optional().default('Asesmen langsung di klinik'),
+    package_type: z
+      .enum([
+        'SINGLE_150K',
+        'PACKAGE_3X_400K',
+        'SINGLE_SESSION',
+        'PACKAGE_3_SESSIONS',
+        'HIPNOTERAPI_KONSULTASI',
+        'HIPNOTERAPI_LENGKAP',
+        'HIPNOTERAPI_PAKET_3',
+      ])
+      .optional()
+      .default('SINGLE_150K'),
+    service_key: z
+      .enum([
+        'SINGLE_150K',
+        'PACKAGE_3X_400K',
+        'HIPNOTERAPI_KONSULTASI',
+        'HIPNOTERAPI_LENGKAP',
+        'HIPNOTERAPI_PAKET_3',
+      ])
+      .optional(),
+    session_format: z.enum(['OFFLINE', 'ONLINE']).optional().default('OFFLINE'),
+    slot_start: z.string().min(10, 'Waktu slot tidak valid'),
+    disclaimer_accepted: z.boolean().optional(),
+    is_package_session: z.boolean().optional().default(false),
+    package_note: z.string().max(160).optional().nullable(),
+    send_wa_notification: z.boolean().optional().default(true),
+    utm_source: z.string().optional().nullable(),
+    utm_medium: z.string().optional().nullable(),
+    utm_campaign: z.string().optional().nullable(),
+    utm_content: z.string().optional().nullable(),
+    fbclid: z.string().optional().nullable(),
+  })
+  .refine((data) => Boolean(data.whatsapp || data.wa_number), {
+    message: 'Nomor WhatsApp wajib diisi.',
+    path: ['whatsapp'],
+  });
 
 function resolveServiceKey(
   serviceKey?: ServicePackageKey,
@@ -75,13 +93,40 @@ function resolveServiceKey(
   return 'SINGLE_150K';
 }
 
+async function isAuthenticatedAdminSession(): Promise<boolean> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) return false;
+
+    const adminEmailsEnv = process.env.ADMIN_EMAILS;
+    if (adminEmailsEnv && user.email) {
+      const allowedEmails = adminEmailsEnv.split(',').map((e) => e.trim().toLowerCase());
+      return allowedEmails.includes(user.email.toLowerCase());
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const json = await request.json();
     const payload = BookAppointmentSchema.parse(json);
+    const rawWhatsapp = payload.whatsapp || payload.wa_number || '';
 
-    // 1. Mandatory Disclaimer Check
-    if (payload.disclaimer_accepted !== true) {
+    // Check whether this call comes from an authenticated practitioner in /admin
+    const isAdminCaller =
+      Boolean(payload.patient_id || payload.is_package_session || payload.package_note)
+        ? await isAuthenticatedAdminSession()
+        : false;
+
+    // 1. Mandatory Disclaimer Check (required for all public bookings)
+    if (!isAdminCaller && payload.disclaimer_accepted !== true) {
       return NextResponse.json(
         {
           error: 'Persetujuan disclaimer wajib dicentang sebelum melakukan reservasi jadwal.',
@@ -91,21 +136,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Normalize Indonesian Phone Number
-    const phoneResult = normalizeIndonesianPhone(payload.whatsapp);
-    if (!phoneResult.isValid) {
-      return NextResponse.json(
-        {
-          error: 'Nomor WhatsApp tidak valid. Gunakan format nomor handphone Indonesia (contoh: 081234567890).',
-          code: 'INVALID_PHONE_NUMBER',
-        },
-        { status: 400 }
-      );
-    }
-
-    const normalizedPhone = phoneResult.normalized;
-    const pinLast4 = phoneResult.pin_last4;
-
     const resolvedServiceKey = resolveServiceKey(payload.service_key, payload.package_type);
     const serviceDef = SERVICE_PACKAGE_CATALOG[resolvedServiceKey];
     const dbPackageType = toDbPackageType(resolvedServiceKey);
@@ -114,9 +144,8 @@ export async function POST(request: Request) {
 
     const cleanAddress = (payload.address || '').trim() || 'Makassar';
     const cleanComplaint = (payload.complaint_summary || '').trim() || 'Asesmen langsung di klinik';
-    const encodedNotes = encodeServiceNotes(cleanComplaint, resolvedServiceKey, resolvedFormat);
 
-    // 3. Calculate slot_end based on service duration
+    // 2. Calculate slot_end based on service duration
     const slotStartDate = new Date(payload.slot_start);
     if (isNaN(slotStartDate.getTime())) {
       return NextResponse.json(
@@ -139,56 +168,60 @@ export async function POST(request: Request) {
 
     const admin = createAdminClient();
 
-    // 4. Find or Create Patient record
-    let patientId: string;
-    let magicToken: string;
-
-    const { data: existingPatient } = await admin
-      .from('patients')
-      .select('id, magic_token')
-      .eq('whatsapp', normalizedPhone)
-      .maybeSingle();
-
-    if (existingPatient) {
-      patientId = existingPatient.id;
-      magicToken = existingPatient.magic_token;
-
-      await admin
-        .from('patients')
-        .update({
-          full_name: payload.full_name,
-          age: payload.age,
-          address: cleanAddress,
-          pin_last4: pinLast4,
-        })
-        .eq('id', patientId);
-    } else {
-      magicToken = `rp-${crypto.randomBytes(8).toString('hex')}`;
-
-      const { data: newPatient, error: patientCreateError } = await admin
-        .from('patients')
-        .insert({
-          full_name: payload.full_name,
-          age: payload.age,
-          whatsapp: normalizedPhone,
-          address: cleanAddress,
-          magic_token: magicToken,
-          pin_last4: pinLast4,
-        })
-        .select('id')
-        .single();
-
-      if (patientCreateError || !newPatient) {
-        console.error('[Booking API] Failed to create patient:', patientCreateError);
-        return NextResponse.json(
-          { error: 'Gagal membuat profil pasien di sistem.' },
-          { status: 500 }
-        );
-      }
-      patientId = newPatient.id;
+    // 3. Real-time Slot Overlap Protection
+    const hasCollision = await hasActiveSlotCollision(admin, payload.slot_start, slotEndIso);
+    if (hasCollision) {
+      return NextResponse.json(
+        {
+          error: 'Maaf, slot jam ini baru saja diambil pasien lain. Silakan pilih jam kosong lainnya.',
+          code: 'SLOT_ALREADY_BOOKED',
+        },
+        { status: 409 }
+      );
     }
 
-    // 5. Update leads_triage disclaimer acceptance and fetch UTM fallback if needed
+    // 4. Anti-Duplicate Patient Resolution
+    //    - Admin caller with patient_id -> reuses exact patient_id
+    //    - Public caller -> strictly matches normalized 628... WA without leaking existing PII
+    let resolvedPatient;
+    try {
+      resolvedPatient = await resolveOrCreatePatientForBooking(admin, {
+        patientId: isAdminCaller ? payload.patient_id : null,
+        allowPatientIdLookup: isAdminCaller,
+        fullName: payload.full_name,
+        whatsapp: rawWhatsapp,
+        age: payload.age,
+        address: cleanAddress,
+      });
+    } catch (resolveErr) {
+      const errObj = resolveErr as Error & { code?: string; status?: number };
+      return NextResponse.json(
+        { error: errObj.message, code: errObj.code || 'INVALID_PHONE_NUMBER' },
+        { status: errObj.status || 400 }
+      );
+    }
+
+    const { patientId, magicToken, normalizedPhone, pinLast4 } = resolvedPatient;
+
+    // 5. Compute visit_number & safe package session metadata
+    const existingVisits = await countActivePatientVisits(admin, patientId);
+    const visitNumber = existingVisits + 1;
+    const isPackageSession = isAdminCaller && Boolean(payload.is_package_session);
+    const resolvedPackageNote = isAdminCaller
+      ? payload.package_note?.trim() ||
+        (isPackageSession ? `Paket 3 Sesi — Sesi ke-${visitNumber} (Sudah Lunas)` : null)
+      : null;
+
+    const encodedNotes = encodeRepeatBookingNotes({
+      complaintSummary: cleanComplaint,
+      serviceKey: resolvedServiceKey,
+      sessionFormat: resolvedFormat,
+      visitNumber,
+      isPackageSession,
+      packageNote: resolvedPackageNote,
+    });
+
+    // 6. Update leads_triage disclaimer acceptance and fetch UTM fallback if needed
     let utmSource = payload.utm_source || null;
     let utmMedium = payload.utm_medium || null;
     let utmCampaign = payload.utm_campaign || null;
@@ -216,7 +249,7 @@ export async function POST(request: Request) {
         .eq('id', payload.lead_id);
     }
 
-    // 6. Insert Appointment with Anti-Double-Booking Protection
+    // 7. Insert Appointment with Anti-Double-Booking Protection
     const { data: appointment, error: apptError } = await admin
       .from('appointments')
       .insert({
@@ -225,12 +258,12 @@ export async function POST(request: Request) {
         slot_start: payload.slot_start,
         slot_end: slotEndIso,
         package_type: dbPackageType,
-        status: 'BOOKED',
+        status: isAdminCaller ? 'CONFIRMED' : 'BOOKED',
         amount_paid_idr: 0,
         notes: encodedNotes,
-        utm_source: utmSource,
+        utm_source: utmSource || (isAdminCaller && visitNumber >= 2 ? 'Repeat Pasien' : null),
         utm_medium: utmMedium,
-        utm_campaign: utmCampaign,
+        utm_campaign: utmCampaign || (isAdminCaller && visitNumber >= 2 ? 'admin_followup' : null),
         utm_content: utmContent,
         fbclid: fbclid,
       })
@@ -263,11 +296,13 @@ export async function POST(request: Request) {
     const nowMs = Date.now();
     const formattedDateTime = formatWITADateTime(slotStartDate);
 
-    // 7. Enqueue H-1 / H-2h reminders and send sync BOOKING ticket via Fonnte Free-safe delivery
+    // 8. Enqueue H-1 / H-2h reminders and send sync BOOKING ticket via Fonnte Free-safe delivery
     const gmapsUrl =
       process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
       process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
       'https://maps.google.com/?q=Ruang+Pulih+Makassar';
+
+    const shouldSendTicket = isAdminCaller ? payload.send_wa_notification : true;
 
     try {
       const preVisitInserts = buildPreVisitReminderInserts({
@@ -281,7 +316,7 @@ export async function POST(request: Request) {
         notes: encodedNotes,
         nowMs,
         gmapsUrl,
-        hasBookingTicket: true,
+        hasBookingTicket: shouldSendTicket,
       });
       if (preVisitInserts.length > 0) {
         await admin.from('wa_queue').insert(preVisitInserts);
@@ -302,7 +337,10 @@ export async function POST(request: Request) {
       serviceKey: resolvedServiceKey,
       sessionFormat: resolvedFormat,
       notes: encodedNotes,
-      sendWaNotification: true,
+      isPackageSession,
+      packageNote: resolvedPackageNote,
+      visitNumber,
+      sendWaNotification: shouldSendTicket,
     });
 
     return NextResponse.json(
@@ -318,7 +356,10 @@ export async function POST(request: Request) {
           service_label: serviceDef.label,
           service_category: serviceDef.category,
           session_format: resolvedFormat,
-          price_idr: serviceDef.priceIdr,
+          price_idr: isPackageSession ? 0 : serviceDef.priceIdr,
+          is_package_session: isPackageSession,
+          package_note: resolvedPackageNote,
+          visit_number: visitNumber,
           duration_minutes: durationMins,
           slot_start: payload.slot_start,
           slot_end: slotEndIso,
@@ -333,6 +374,7 @@ export async function POST(request: Request) {
           error_detail: waDelivery.error_detail,
           manual_wa_fallback_url: waDelivery.manual_wa_fallback_url,
           ticket_url: waDelivery.ticket_url,
+          ticket_text: waDelivery.ticket_text,
         },
       },
       { status: 201 }
