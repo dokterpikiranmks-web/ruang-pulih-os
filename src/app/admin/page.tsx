@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Calendar,
@@ -732,15 +733,15 @@ export default function AdminDashboardPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-gray-100 text-gray-400 uppercase font-semibold">
-                    <th className="py-3 px-3">Jam (WITA)</th>
-                    <th className="py-3 px-3">Nama Pasien</th>
-                    <th className="py-3 px-3">Sumber</th>
-                    <th className="py-3 px-3">WhatsApp</th>
-                    <th className="py-3 px-3">Paket</th>
-                    <th className="py-3 px-3">Status</th>
-                    <th className="py-3 px-3">Kas Masuk</th>
-                    <th className="py-3 px-3 text-right">Aksi</th>
+                  <tr className="border-b border-gray-100 text-gray-400 uppercase font-semibold text-[11px]">
+                    <th className="py-3 px-2.5 whitespace-nowrap">Jam (WITA)</th>
+                    <th className="py-3 px-2.5">Nama Pasien</th>
+                    <th className="py-3 px-2 whitespace-nowrap">Sumber</th>
+                    <th className="py-3 px-2 whitespace-nowrap">WhatsApp</th>
+                    <th className="py-3 px-2">Paket</th>
+                    <th className="py-3 px-2 whitespace-nowrap">Status</th>
+                    <th className="py-3 px-2 whitespace-nowrap">Kas Masuk</th>
+                    <th className="py-3 px-2.5 text-right w-[290px]">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 font-medium text-gray-700">
@@ -762,10 +763,11 @@ export default function AdminDashboardPage() {
                     const sessionPkgMeta = parseSessionPackageTag(appt.notes);
                     const totalActiveVisitsForPatient = visitSeq?.totalVisits || 1;
                     const cleanComplaint = extractCleanComplaint({ appointmentNotes: appt.notes });
+                    const patientDetailHref = `/admin/patients/${appt.patient_id}`;
 
                     return (
-                      <tr key={appt.id} className="hover:bg-gray-50/50">
-                        <td className="py-3 px-3 whitespace-nowrap">
+                      <tr key={appt.id} className="hover:bg-gray-50/50 align-top">
+                        <td className="py-3 px-2.5 whitespace-nowrap">
                           <span className="font-bold text-klinik-primary font-mono">
                             {formatWITATime(appt.slot_start)}
                           </span>
@@ -777,34 +779,44 @@ export default function AdminDashboardPage() {
                           </span>
                         </td>
 
-                        <td className="py-3 px-3 font-semibold text-gray-900">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span>{appt.patients?.full_name || 'Pasien Anonim'}</span>
-                            {visitSeq && visitSeq.visitNumber >= 2 && (
-                              <span className="inline-flex items-center rounded-full bg-teal-100 border border-teal-300 px-2 py-0.5 text-[9px] font-extrabold text-teal-900">
-                                Sesi ke-{visitSeq.visitNumber}
+                        <td className="py-3 px-2.5 font-semibold text-gray-900 min-w-[160px] max-w-[215px]">
+                          <Link
+                            href={patientDetailHref}
+                            className="group inline-flex flex-col items-start gap-1 focus:outline-hidden"
+                            title="Buka ruang pemeriksaan & hasil Dewan Pakar AI"
+                          >
+                            <span className="text-gray-900 group-hover:text-emerald-700 group-hover:underline leading-snug">
+                              {appt.patients?.full_name || 'Pasien Anonim'}
+                            </span>
+                            {completedAssessmentPatients[appt.patient_id] ||
+                            (appt.notes && appt.notes.includes('[Intake AI')) ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800 group-hover:bg-emerald-100 transition">
+                                <Check className="h-2.5 w-2.5 text-emerald-600" />
+                                <span>Asesmen & AI Lengkap</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[9px] font-bold text-slate-700 group-hover:bg-slate-200 transition">
+                                <span>Asesmen di Klinik</span>
                               </span>
                             )}
-                            {sessionPkgMeta.isPackageSession && (
-                              <span className="inline-flex items-center rounded-full bg-purple-100 border border-purple-200 px-1.5 py-0.5 text-[9px] font-bold text-purple-800">
-                                Paket Lunas
-                              </span>
-                            )}
-                          </div>
-                          {completedAssessmentPatients[appt.patient_id] ||
-                          (appt.notes && appt.notes.includes('[Intake AI')) ? (
-                            <span className="inline-flex items-center gap-1 mt-1 rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">
-                              <Check className="h-2.5 w-2.5 text-emerald-600" />
-                              <span>Asesmen & AI Lengkap</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 mt-1 rounded-md bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[9px] font-bold text-slate-700">
-                              <span>Asesmen di Klinik</span>
-                            </span>
+                          </Link>
+                          {((visitSeq && visitSeq.visitNumber >= 2) || sessionPkgMeta.isPackageSession) && (
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              {visitSeq && visitSeq.visitNumber >= 2 && (
+                                <span className="inline-flex items-center rounded-full bg-teal-100 border border-teal-300 px-2 py-0.5 text-[9px] font-extrabold text-teal-900">
+                                  Sesi ke-{visitSeq.visitNumber}
+                                </span>
+                              )}
+                              {sessionPkgMeta.isPackageSession && (
+                                <span className="inline-flex items-center rounded-full bg-purple-100 border border-purple-200 px-1.5 py-0.5 text-[9px] font-bold text-purple-800">
+                                  Paket Lunas
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
 
-                        <td className="py-3 px-3 whitespace-nowrap">
+                        <td className="py-3 px-2 whitespace-nowrap">
                           <span
                             className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${sourceBadge.bgClass} ${sourceBadge.textClass} ${sourceBadge.borderClass}`}
                           >
@@ -812,8 +824,8 @@ export default function AdminDashboardPage() {
                           </span>
                         </td>
 
-                        <td className="py-3 px-3 font-mono text-gray-600">
-                          <div>{appt.patients?.whatsapp || '-'}</div>
+                        <td className="py-3 px-2 font-mono text-gray-600 whitespace-nowrap">
+                          <div className="text-[11px]">{appt.patients?.whatsapp || '-'}</div>
                           {(() => {
                             const ticketSt = bookingTicketMap[appt.id];
                             if (!ticketSt) return null;
@@ -848,10 +860,10 @@ export default function AdminDashboardPage() {
                           })()}
                         </td>
 
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-2 max-w-[155px]">
                           <div className="flex flex-wrap items-center gap-1">
                             <span
-                              className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                              className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold leading-tight ${
                                 serviceMeta.category === 'HIPNOTERAPI'
                                   ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
                                   : appt.package_type === 'PACKAGE_3X_400K'
@@ -869,9 +881,9 @@ export default function AdminDashboardPage() {
                           </div>
                         </td>
 
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-2 whitespace-nowrap">
                           <span
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                               appt.status === 'COMPLETED'
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : appt.status === 'CONFIRMED'
@@ -887,7 +899,7 @@ export default function AdminDashboardPage() {
                           </span>
                         </td>
 
-                        <td className="py-3 px-3 font-mono font-bold">
+                        <td className="py-3 px-2 font-mono font-bold whitespace-nowrap text-[11px]">
                           {appt.amount_paid_idr > 0 ? (
                             <span className="text-emerald-700">
                               Rp {appt.amount_paid_idr.toLocaleString('id-ID')}
@@ -897,138 +909,143 @@ export default function AdminDashboardPage() {
                           )}
                         </td>
 
-                        <td className="py-3 px-3 text-right whitespace-nowrap space-x-1.5">
-                          {/* 1-Click Manual WA H-2J Reminder (CONFIRMED / BOOKED) */}
-                          {(appt.status === 'CONFIRMED' || appt.status === 'BOOKED') &&
-                            appt.patients?.whatsapp && (
-                              <a
-                                href={buildManualHMinus2hWaUrl({
-                                  whatsapp: appt.patients.whatsapp,
-                                  fullName: appt.patients.full_name || 'Bapak/Ibu',
-                                  slotStart: appt.slot_start,
-                                  serviceCategory: serviceMeta.category,
-                                  sessionFormat: serviceMeta.format,
-                                })}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition"
-                                title="Buka WhatsApp dengan teks pengingat H-2 jam siap kirim"
+                        <td className="py-3 px-2.5 text-right w-[290px] min-w-[260px]">
+                          <div className="flex flex-col items-end gap-1.5">
+                            {/* Row 1: Primary Clinical AI Action — ALWAYS topmost & visible for ALL statuses */}
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              <Link
+                                href={patientDetailHref}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1 text-[11px] font-extrabold text-white shadow-2xs hover:bg-emerald-800 transition"
                               >
-                                <MessageSquare className="h-3 w-3" />
-                                <span>WA H-2J</span>
-                              </a>
-                            )}
+                                <Sparkles className="h-3 w-3 text-klinik-gold" />
+                                <span>Periksa (AI)</span>
+                                <ChevronRight className="h-3 w-3" />
+                              </Link>
 
-                          {/* 1-Click Manual WA Post-Therapy Follow-Up (+3h) (COMPLETED) */}
-                          {isCompleted && appt.patients?.whatsapp && (
-                            <a
-                              href={buildManualPostTherapyWaUrl({
-                                whatsapp: appt.patients.whatsapp,
-                                fullName: appt.patients.full_name || 'Bapak/Ibu',
-                                serviceCategory: serviceMeta.category,
-                                sessionFormat: serviceMeta.format,
-                              })}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100 transition"
-                              title="Buka WhatsApp dengan teks follow-up pasca terapi siap kirim"
-                            >
-                              <MessageSquare className="h-3 w-3" />
-                              <span>WA Pasca Terapi</span>
-                            </a>
-                          )}
-
-                          {/* Resend Digital Ticket via Bot */}
-                          {!isEffectiveCancelled(appt) && appt.patients?.whatsapp && (
-                            <button
-                              type="button"
-                              disabled={resendingApptId === appt.id}
-                              onClick={() => handleResendTicket(appt.id)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 transition disabled:opacity-50"
-                              title="Kirim ulang tiket digital ke WA pasien via Bot Fonnte"
-                            >
-                              {resendingApptId === appt.id ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Send className="h-3 w-3" />
+                              {!isCompleted && !isNoShow && !isEffectiveCancelled(appt) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveModalAppt(appt);
+                                    setModalAmountPaid(serviceMeta.priceIdr);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 transition"
+                                >
+                                  <CheckCircle className="h-3 w-3" />
+                                  <span>Selesai</span>
+                                </button>
                               )}
-                              <span>Kirim Tiket</span>
-                            </button>
-                          )}
 
-                          {/* Quick Follow-Up Booking (+ Sesi Lagi) */}
-                          {appt.patients?.id && appt.patients?.whatsapp && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setFollowUpPatient({
-                                  id: appt.patients.id,
-                                  full_name: appt.patients.full_name,
-                                  wa_number: appt.patients.whatsapp,
-                                  age: appt.patients.age ?? null,
-                                  address: appt.patients.address ?? null,
-                                  visit_count: totalActiveVisitsForPatient,
-                                  last_service_type: serviceMeta.serviceKey,
-                                  last_session_format: serviceMeta.format,
-                                  last_complaint: cleanComplaint,
-                                  last_visit_date: appt.slot_start,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-100 transition"
-                              title="Buat jadwal sesi berikutnya untuk pasien ini dalam 5 detik tanpa ketik ulang"
-                            >
-                              <CalendarPlus className="h-3 w-3" />
-                              <span>+ Sesi Lagi</span>
-                            </button>
-                          )}
+                              {appt.patients?.id && appt.patients?.whatsapp && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFollowUpPatient({
+                                      id: appt.patients.id,
+                                      full_name: appt.patients.full_name,
+                                      wa_number: appt.patients.whatsapp,
+                                      age: appt.patients.age ?? null,
+                                      address: appt.patients.address ?? null,
+                                      visit_count: totalActiveVisitsForPatient,
+                                      last_service_type: serviceMeta.serviceKey,
+                                      last_session_format: serviceMeta.format,
+                                      last_complaint: cleanComplaint,
+                                      last_visit_date: appt.slot_start,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-100 transition"
+                                  title="Buat jadwal sesi berikutnya untuk pasien ini dalam 5 detik tanpa ketik ulang"
+                                >
+                                  <CalendarPlus className="h-3 w-3" />
+                                  <span>+ Sesi Lagi</span>
+                                </button>
+                              )}
+                            </div>
 
-                          {/* Edit / Reschedule Button */}
-                          <button
-                            type="button"
-                            onClick={() => setEditingAppointment(appt)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-gray-700 hover:bg-gray-50 transition"
-                            title="Edit atau geser jadwal"
-                          >
-                            <Pencil className="h-3 w-3 text-gray-500" />
-                            <span>Edit</span>
-                          </button>
+                            {/* Row 2: Operational & WA Quick Actions (wrapped cleanly, zero overflow) */}
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {/* 1-Click Manual WA H-2J Reminder (CONFIRMED / BOOKED) */}
+                              {(appt.status === 'CONFIRMED' || appt.status === 'BOOKED') &&
+                                appt.patients?.whatsapp && (
+                                  <a
+                                    href={buildManualHMinus2hWaUrl({
+                                      whatsapp: appt.patients.whatsapp,
+                                      fullName: appt.patients.full_name || 'Bapak/Ibu',
+                                      slotStart: appt.slot_start,
+                                      serviceCategory: serviceMeta.category,
+                                      sessionFormat: serviceMeta.format,
+                                    })}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100 transition"
+                                    title="Buka WhatsApp dengan teks pengingat H-2 jam siap kirim"
+                                  >
+                                    <MessageSquare className="h-3 w-3" />
+                                    <span>WA H-2J</span>
+                                  </a>
+                                )}
 
-                          {/* Complete Button */}
-                          {!isCompleted && !isNoShow && !isEffectiveCancelled(appt) && (
-                            <>
+                              {/* 1-Click Manual WA Post-Therapy Follow-Up (+3h) (COMPLETED) */}
+                              {isCompleted && appt.patients?.whatsapp && (
+                                <a
+                                  href={buildManualPostTherapyWaUrl({
+                                    whatsapp: appt.patients.whatsapp,
+                                    fullName: appt.patients.full_name || 'Bapak/Ibu',
+                                    serviceCategory: serviceMeta.category,
+                                    sessionFormat: serviceMeta.format,
+                                  })}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-800 hover:bg-teal-100 transition"
+                                  title="Buka WhatsApp dengan teks follow-up pasca terapi siap kirim"
+                                >
+                                  <MessageSquare className="h-3 w-3" />
+                                  <span>WA Pasca Terapi</span>
+                                </a>
+                              )}
+
+                              {/* Resend Digital Ticket via Bot */}
+                              {!isEffectiveCancelled(appt) && appt.patients?.whatsapp && (
+                                <button
+                                  type="button"
+                                  disabled={resendingApptId === appt.id}
+                                  onClick={() => handleResendTicket(appt.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800 hover:bg-blue-100 transition disabled:opacity-50"
+                                  title="Kirim ulang tiket digital ke WA pasien via Bot Fonnte"
+                                >
+                                  {resendingApptId === appt.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Send className="h-3 w-3" />
+                                  )}
+                                  <span>Kirim Tiket</span>
+                                </button>
+                              )}
+
+                              {/* Edit / Reschedule Button */}
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setActiveModalAppt(appt);
-                                  setModalAmountPaid(serviceMeta.priceIdr);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                                onClick={() => setEditingAppointment(appt)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-gray-700 hover:bg-gray-50 transition"
+                                title="Edit atau geser jadwal"
                               >
-                                <CheckCircle className="h-3 w-3" />
-                                <span>Selesai</span>
+                                <Pencil className="h-3 w-3 text-gray-500" />
+                                <span>Edit</span>
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateStatus(appt.id, 'NO_SHOW')}
-                                className="inline-flex items-center gap-1 rounded-lg bg-red-100 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-200"
-                              >
-                                <XCircle className="h-3 w-3" />
-                                <span>No-Show</span>
-                              </button>
-                            </>
-                          )}
-
-                          {/* Open Examination Room */}
-                          <button
-                            type="button"
-                            onClick={() => router.push(`/admin/patients/${appt.patient_id}`)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-klinik-primary px-3 py-1 text-[11px] font-bold text-white hover:bg-klinik-primaryLight"
-                          >
-                            <Sparkles className="h-3 w-3 text-klinik-gold" />
-                            <span>Periksa (AI)</span>
-                            <ChevronRight className="h-3 w-3" />
-                          </button>
+                              {/* No-Show Button (Active appointments only) */}
+                              {!isCompleted && !isNoShow && !isEffectiveCancelled(appt) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateStatus(appt.id, 'NO_SHOW')}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-700 hover:bg-red-200 transition"
+                                >
+                                  <XCircle className="h-3 w-3" />
+                                  <span>No-Show</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         </td>
                       </tr>
                     );
