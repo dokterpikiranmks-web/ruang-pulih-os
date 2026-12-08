@@ -1,0 +1,1104 @@
+'use client';
+
+import { useState, useEffect, useCallback, use } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import {
+  ArrowLeft,
+  Activity,
+  Brain,
+  CalendarPlus,
+  Plus,
+  Lock,
+  Unlock,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Sparkles,
+  AlertTriangle,
+  Loader2,
+  ShieldAlert,
+  History,
+  ClipboardList,
+} from 'lucide-react';
+import type { ClinicDomain } from '@/types/database';
+import type { LongitudinalProgressSummary } from '@/lib/clinic/encounters';
+import { formatWITADateTime } from '@/lib/utils/timezone';
+import TotokAssessmentStepper, {
+  type TotokStepperPayload,
+} from '@/components/admin/clinic/TotokAssessmentStepper';
+import HypnoAssessmentStepper, {
+  type HypnoStepperPayload,
+} from '@/components/admin/clinic/HypnoAssessmentStepper';
+import LongitudinalProgressChart from '@/components/admin/clinic/LongitudinalProgressChart';
+import QuickFollowUpBookingModal, {
+  type PreselectedRepeatPatient,
+} from '@/components/admin/QuickFollowUpBookingModal';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type EncounterRow = Record<string, any>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type DomainPatientRow = Record<string, any>;
+
+function formatEncounterSummaryLine(domain: ClinicDomain, enc: EncounterRow): string {
+  if (domain === 'totok_saraf') {
+    const subj = (enc.subjective_json || {}) as Record<string, unknown>;
+    const obj = (enc.objective_json || {}) as Record<string, unknown>;
+    const vasPre = typeof subj.vas_score === 'number' ? subj.vas_score : null;
+    const vasPost = typeof enc.post_session_vas === 'number' ? enc.post_session_vas : null;
+    const vasStr =
+      vasPre !== null && vasPost !== null
+        ? `VAS ${vasPre}→${vasPost}`
+        : vasPre !== null
+        ? `VAS ${vasPre}/10`
+        : null;
+    const locs = Array.isArray(subj.locations) && subj.locations.length > 0
+      ? subj.locations.join(', ')
+      : typeof subj.chief_complaint === 'string'
+      ? subj.chief_complaint
+      : null;
+    const palp = typeof obj.palpation_note === 'string' && obj.palpation_note.trim()
+      ? `Palpasi: ${obj.palpation_note.trim()}`
+      : Array.isArray(obj.palpation_findings) && obj.palpation_findings.length > 0
+      ? `Palpasi: ${obj.palpation_findings.join(', ')}`
+      : null;
+    const exec =
+      typeof enc.practitioner_execution_notes === 'string' &&
+      enc.practitioner_execution_notes.trim()
+        ? `Catatan: ${enc.practitioner_execution_notes.trim()}`
+        : null;
+
+    return [vasStr, locs, palp, exec].filter(Boolean).join(' • ') || 'Belum ada ringkasan sesi.';
+  } else {
+    const intake = (enc.client_intake_json || {}) as Record<string, unknown>;
+    const sudsPre = typeof intake.suds_pre === 'number' ? intake.suds_pre : null;
+    const sudsPost = typeof enc.suds_post === 'number' ? enc.suds_post : null;
+    const sudsStr =
+      sudsPre !== null && sudsPost !== null
+        ? `SUDS ${sudsPre}→${sudsPost}`
+        : sudsPre !== null
+        ? `SUDS ${sudsPre}/10`
+        : null;
+    const verbatim =
+      typeof intake.verbatim_complaint === 'string' && intake.verbatim_complaint.trim()
+        ? `"${intake.verbatim_complaint.trim().slice(0, 90)}"`
+        : null;
+    const anchor =
+      typeof enc.anchor_cue_established === 'string' && enc.anchor_cue_established.trim()
+        ? `Anchor: ${enc.anchor_cue_established.trim()}`
+        : null;
+    const resp =
+      typeof enc.session_response_notes === 'string' && enc.session_response_notes.trim()
+        ? `Respons: ${enc.session_response_notes.trim()}`
+        : null;
+
+    return [sudsStr, verbatim, anchor, resp].filter(Boolean).join(' • ') || 'Belum ada ringkasan sesi.';
+  }
+}
+
+export default function DualClinicPatientEmrPage({
+  params,
+}: {
+  params: Promise<{ domain: string; id: string }>;
+}) {
+  const router = useRouter();
+  const resolvedParams = use(params);
+  const domain: ClinicDomain =
+    resolvedParams.domain === 'hipnoterapi' || resolvedParams.domain === 'hp'
+      ? 'hipnoterapi'
+      : 'totok_saraf';
+  const patientIdParam = resolvedParams.id;
+  const isHipno = domain === 'hipnoterapi';
+
+  const [patient, setPatient] = useState<DomainPatientRow | null>(null);
+  const [encounters, setEncounters] = useState<EncounterRow[]>([]);
+  const [progress, setProgress] = useState<LongitudinalProgressSummary | null>(null);
+  const [activeEncounterId, setActiveEncounterId] = useState<string | null>(null);
+  const [activeSubTab, setActiveSubTab] = useState<'ACTIVE' | 'HISTORY'>('ACTIVE');
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [migrationRequired, setMigrationRequired] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const [isCreatingEncounter, setIsCreatingEncounter] = useState(false);
+  const [isSavingEncounter, setIsSavingEncounter] = useState(false);
+  const [isSigning, setIsSigning] = useState(false);
+
+  // Post-session closing form state
+  const [postScore, setPostScore] = useState<number>(3);
+  const [closingNotes, setClosingNotes] = useState<string>('');
+  const [anchorCue, setAnchorCue] = useState<string>('');
+
+  // Controlled unlock modal state
+  const [showUnlockModal, setShowUnlockModal] = useState(false);
+  const [unlockReason, setUnlockReason] = useState('');
+  const [isUnlocking, setIsUnlocking] = useState(false);
+
+  // Quick follow-up modal
+  const [isFollowUpOpen, setIsFollowUpOpen] = useState(false);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3500);
+  };
+
+  const fetchPatientEmr = useCallback(
+    async (preferredEncounterId?: string | null) => {
+      setIsLoading(true);
+      setErrorMsg(null);
+      try {
+        const res = await fetch(
+          `/api/admin/clinic/patients/${encodeURIComponent(patientIdParam)}?domain=${domain}`,
+          { cache: 'no-store' }
+        );
+        const data = await res.json();
+
+        if (data.migration_required) {
+          setMigrationRequired(true);
+          setIsLoading(false);
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error(data.error || 'Gagal memuat rekam medis pasien.');
+        }
+
+        setMigrationRequired(false);
+        setPatient(data.patient || null);
+        const encList: EncounterRow[] = Array.isArray(data.encounters) ? data.encounters : [];
+        setEncounters(encList);
+        setProgress(data.progress || null);
+
+        const targetId =
+          preferredEncounterId && encList.some((e) => e.id === preferredEncounterId)
+            ? preferredEncounterId
+            : activeEncounterId && encList.some((e) => e.id === activeEncounterId)
+            ? activeEncounterId
+            : encList[0]?.id || null;
+
+        setActiveEncounterId(targetId);
+      } catch (err) {
+        setErrorMsg((err as Error).message);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [patientIdParam, domain, activeEncounterId]
+  );
+
+  useEffect(() => {
+    fetchPatientEmr();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patientIdParam, domain]);
+
+  const activeEncounter = encounters.find((e) => e.id === activeEncounterId) || null;
+  const isEncounterLocked = activeEncounter?.status === 'SIGNED_LOCKED';
+
+  // Previous encounter (strictly older visit_number than activeEncounter)
+  const previousEncounter = activeEncounter
+    ? encounters.find(
+        (e) =>
+          e.id !== activeEncounter.id &&
+          Number(e.visit_number || 0) < Number(activeEncounter.visit_number || 0)
+      ) || null
+    : encounters[0] || null;
+
+  // Hydrate closing form when switching encounters
+  useEffect(() => {
+    if (!activeEncounter) return;
+    if (isHipno) {
+      const pre = activeEncounter.client_intake_json?.suds_pre;
+      setPostScore(
+        typeof activeEncounter.suds_post === 'number'
+          ? activeEncounter.suds_post
+          : typeof pre === 'number'
+          ? Math.max(0, pre - 3)
+          : 2
+      );
+      setClosingNotes(activeEncounter.session_response_notes || '');
+      setAnchorCue(activeEncounter.anchor_cue_established || '');
+    } else {
+      const pre = activeEncounter.subjective_json?.vas_score;
+      setPostScore(
+        typeof activeEncounter.post_session_vas === 'number'
+          ? activeEncounter.post_session_vas
+          : typeof pre === 'number'
+          ? Math.max(0, pre - 3)
+          : 2
+      );
+      setClosingNotes(activeEncounter.practitioner_execution_notes || '');
+      setAnchorCue('');
+    }
+  }, [activeEncounter, isHipno]);
+
+  const handleCreateNewEncounter = async () => {
+    if (!patient) return;
+    setIsCreatingEncounter(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch('/api/admin/clinic/encounters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain,
+          patient_id: patient.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal membuat kunjungan baru.');
+
+      setActiveSubTab('ACTIVE');
+      await fetchPatientEmr(data.encounter?.id);
+      showToast(`Kunjungan baru (Sesi ke-${data.encounter?.visit_number}) siap diisi.`);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setIsCreatingEncounter(false);
+    }
+  };
+
+  const handleSaveStepperDraft = async (
+    payload: TotokStepperPayload | HypnoStepperPayload,
+    options?: { silent?: boolean }
+  ) => {
+    if (!patient) return;
+    setIsSavingEncounter(true);
+    setErrorMsg(null);
+    try {
+      let targetEncounterId = activeEncounter?.id || null;
+
+      if (!targetEncounterId) {
+        const createRes = await fetch('/api/admin/clinic/encounters', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            domain,
+            patient_id: patient.id,
+            ...payload,
+          }),
+        });
+        const createData = await createRes.json();
+        if (!createRes.ok) throw new Error(createData.error || 'Gagal menyimpan kunjungan baru.');
+        targetEncounterId = createData.encounter?.id;
+        await fetchPatientEmr(targetEncounterId);
+        if (!options?.silent) showToast('Draft asesmen tersimpan & profil master disinkronkan.');
+        return;
+      }
+
+      const patchRes = await fetch(`/api/admin/clinic/encounters/${targetEncounterId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain,
+          action: 'update',
+          ...payload,
+        }),
+      });
+      const patchData = await patchRes.json();
+      if (!patchRes.ok) throw new Error(patchData.error || 'Gagal memperbarui draft asesmen.');
+
+      await fetchPatientEmr(targetEncounterId);
+      if (!options?.silent) showToast('Draft asesmen tersimpan & profil master disinkronkan.');
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+      throw err;
+    } finally {
+      setIsSavingEncounter(false);
+    }
+  };
+
+  const handleSaveAndContinueToAi = async (
+    payload: TotokStepperPayload | HypnoStepperPayload
+  ) => {
+    await handleSaveStepperDraft(payload);
+    if (patient?.legacy_patient_id) {
+      router.push(`/admin/patients/${patient.legacy_patient_id}`);
+    } else {
+      showToast('Asesmen tersimpan. Staged AI Pipeline khusus domain akan aktif di Fase C.');
+    }
+  };
+
+  const handleSignAndLockEncounter = async () => {
+    if (!activeEncounter) return;
+    setIsSigning(true);
+    setErrorMsg(null);
+    try {
+      const body = isHipno
+        ? {
+            domain,
+            suds_post: postScore,
+            anchor_cue_established: anchorCue.trim() || null,
+            session_response_notes: closingNotes.trim() || null,
+          }
+        : {
+            domain,
+            post_session_vas: postScore,
+            practitioner_execution_notes: closingNotes.trim() || null,
+          };
+
+      const res = await fetch(`/api/admin/clinic/encounters/${activeEncounter.id}/sign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengunci catatan sesi.');
+
+      await fetchPatientEmr(activeEncounter.id);
+      showToast(`Sesi ke-${activeEncounter.visit_number} resmi dikunci (SIGNED_LOCKED).`);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setIsSigning(false);
+    }
+  };
+
+  const handleUnlockEncounter = async () => {
+    if (!activeEncounter) return;
+    setIsUnlocking(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/admin/clinic/encounters/${activeEncounter.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domain,
+          action: 'unlock',
+          unlock_reason: unlockReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal membuka kunci catatan.');
+
+      setShowUnlockModal(false);
+      setUnlockReason('');
+      await fetchPatientEmr(activeEncounter.id);
+      showToast('Kunci catatan dibuka sementara untuk revisi (jejak alasan tercatat).');
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setIsUnlocking(false);
+    }
+  };
+
+  // Master profile badges
+  const masterBadges: string[] = [];
+  if (patient) {
+    if (isHipno) {
+      if (patient.vakog_dominant) masterBadges.push(`VAKOG: ${patient.vakog_dominant}`);
+      if (patient.value_preference) {
+        masterBadges.push(
+          patient.value_preference === 'ISLAMI_DOA' ? 'Nilai: Islami & Doa' : 'Nilai: Netral'
+        );
+      }
+      if (patient.safe_place_description) {
+        masterBadges.push(`Ruang Aman: ${patient.safe_place_description}`);
+      }
+      if (patient.psychiatric_meds_notes) {
+        masterBadges.push(`Obat Psikiatri: ${patient.psychiatric_meds_notes}`);
+      }
+    } else {
+      if (Array.isArray(patient.active_medications_json) && patient.active_medications_json.length > 0) {
+        masterBadges.push(`Obat Aktif: ${patient.active_medications_json.join(', ')}`);
+      }
+      if (Array.isArray(patient.allergies_json) && patient.allergies_json.length > 0) {
+        masterBadges.push(`Alergi: ${patient.allergies_json.join(', ')}`);
+      }
+      if (patient.occupation_posture) {
+        masterBadges.push(`Postur: ${patient.occupation_posture}`);
+      }
+    }
+  }
+
+  const preselectedFollowUp: PreselectedRepeatPatient | null = patient
+    ? {
+        id: patient.legacy_patient_id || patient.id,
+        full_name: patient.full_name,
+        wa_number: patient.wa_number,
+        age: patient.age ?? null,
+        address: null,
+        visit_count: encounters.length || 1,
+        last_service_type: isHipno ? 'HIPNOTERAPI_LENGKAP' : 'SINGLE_150K',
+        last_session_format: 'OFFLINE',
+        last_complaint: activeEncounter ? formatEncounterSummaryLine(domain, activeEncounter) : '',
+        last_visit_date: activeEncounter?.encounter_date || null,
+      }
+    : null;
+
+  return (
+    <div className="min-h-screen bg-klinik-bg text-klinik-text pb-16">
+      {/* Top Sticky Bar */}
+      <header
+        className={`sticky top-0 z-40 border-b bg-white/95 px-5 py-3.5 backdrop-blur-xs ${
+          isHipno ? 'border-indigo-200' : 'border-emerald-200'
+        }`}
+      >
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/admin"
+              className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Dashboard</span>
+            </Link>
+            <div className="flex items-center gap-2">
+              <div
+                className={`flex h-9 w-9 items-center justify-center rounded-xl text-white shadow-xs ${
+                  isHipno ? 'bg-indigo-700' : 'bg-emerald-700'
+                }`}
+              >
+                {isHipno ? <Brain className="h-4 w-4" /> : <Activity className="h-4 w-4" />}
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`text-sm font-extrabold ${
+                      isHipno ? 'text-indigo-950' : 'text-emerald-950'
+                    }`}
+                  >
+                    {isHipno
+                      ? 'EMR Klinik Hipnoterapi Klinis'
+                      : 'EMR Klinik Totok Saraf & Metabolik'}
+                  </span>
+                  {patient?.mrn && (
+                    <span
+                      className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-extrabold border ${
+                        isHipno
+                          ? 'bg-indigo-50 text-indigo-900 border-indigo-200'
+                          : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                      }`}
+                    >
+                      {patient.mrn}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-klinik-muted">
+                  Ahmad Jawahir Zain, CHt • Rekam Medis Terisolasi V3 (WITA)
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {patient?.legacy_patient_id && (
+              <Link
+                href={`/admin/patients/${patient.legacy_patient_id}`}
+                className="inline-flex items-center gap-1 rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                <span>Dewan Pakar AI</span>
+              </Link>
+            )}
+
+            {patient && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsFollowUpOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" />
+                  <span>+ Sesi Lagi</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCreateNewEncounter}
+                  disabled={isCreatingEncounter}
+                  className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50 ${
+                    isHipno
+                      ? 'bg-indigo-700 hover:bg-indigo-800'
+                      : 'bg-emerald-700 hover:bg-emerald-800'
+                  }`}
+                >
+                  {isCreatingEncounter ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  <span>+ Buat Kunjungan Baru</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-5 py-6 space-y-6">
+        {toastMsg && (
+          <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-950 flex items-center gap-2 shadow-xs">
+            <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
+            <span>{toastMsg}</span>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900 flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {isLoading ? (
+          <div className="py-20 text-center text-sm text-gray-400 flex items-center justify-center gap-2">
+            <Loader2 className="h-5 w-5 animate-spin text-klinik-primary" />
+            <span>Memuat rekam medis longitudinal...</span>
+          </div>
+        ) : migrationRequired ? (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-6 space-y-3 text-xs text-amber-950">
+            <div className="flex items-center gap-2 font-extrabold text-sm">
+              <AlertTriangle className="h-5 w-5 text-amber-600" />
+              <span>Migrasi SQL V3 (`008_dual_clinic_v3.sql`) Belum Dijalankan</span>
+            </div>
+            <p className="leading-relaxed">
+              Jalankan file{' '}
+              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono font-bold">
+                supabase/migrations/008_dual_clinic_v3.sql
+              </code>{' '}
+              di Supabase SQL Editor untuk mengaktifkan rekam medis longitudinal{' '}
+              <code className="font-mono">ts_encounters</code> &{' '}
+              <code className="font-mono">hp_encounters</code>.
+            </p>
+            <div className="pt-1 flex gap-2">
+              <Link
+                href={`/admin/patients/${patientIdParam}`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800"
+              >
+                <span>Buka Ruang Pemeriksaan Eksisting</span>
+              </Link>
+              <Link
+                href="/admin"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-amber-300 px-4 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              >
+                <span>Kembali ke Dashboard</span>
+              </Link>
+            </div>
+          </div>
+        ) : !patient ? (
+          <div className="rounded-2xl border border-gray-200 bg-white p-10 text-center space-y-2">
+            <p className="text-sm font-bold text-gray-700">Profil pasien tidak ditemukan.</p>
+            <Link
+              href="/admin"
+              className="inline-block rounded-xl bg-klinik-primary px-4 py-2 text-xs font-bold text-white"
+            >
+              Kembali ke Dashboard
+            </Link>
+          </div>
+        ) : (
+          <>
+            {/* Clinical Patient Master Header Card */}
+            <div
+              className={`rounded-2xl border bg-white p-5 shadow-xs space-y-3 ${
+                isHipno ? 'border-indigo-200' : 'border-emerald-200'
+              }`}
+            >
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-xl font-black text-gray-900">{patient.full_name}</h1>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                        isHipno
+                          ? 'bg-indigo-100 text-indigo-900'
+                          : 'bg-emerald-100 text-emerald-900'
+                      }`}
+                    >
+                      {encounters.length} Kunjungan Tercatat
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 font-mono">
+                    <span>{patient.mrn}</span>
+                    <span>•</span>
+                    <span>{patient.wa_number}</span>
+                    {patient.age && (
+                      <>
+                        <span>•</span>
+                        <span className="font-sans">{patient.age} Tahun</span>
+                      </>
+                    )}
+                    {patient.gender && (
+                      <>
+                        <span>•</span>
+                        <span className="font-sans">{patient.gender}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Master Profile Badges (Prefill indicators) */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {masterBadges.length > 0 ? (
+                  masterBadges.map((b) => (
+                    <span
+                      key={b}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                        isHipno
+                          ? 'bg-indigo-50/70 border-indigo-200 text-indigo-950'
+                          : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                      }`}
+                    >
+                      {b}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-[11px] text-gray-400 italic">
+                    {isHipno
+                      ? 'Profil master VAKOG & Ruang Aman akan otomatis tersimpan setelah mengisi asesmen pertama.'
+                      : 'Profil master Obat Aktif, Alergi & Postur akan otomatis tersimpan setelah mengisi asesmen pertama.'}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Longitudinal Pure SVG Progress Chart */}
+            {progress && <LongitudinalProgressChart summary={progress} />}
+
+            {/* Sub-Tabs: Active Encounter vs Locked Visit History */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200">
+              <div className="flex">
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('ACTIVE')}
+                  className={`flex items-center gap-2 border-b-2 px-5 py-3 text-xs sm:text-sm font-extrabold transition ${
+                    activeSubTab === 'ACTIVE'
+                      ? isHipno
+                        ? 'border-indigo-600 text-indigo-800'
+                        : 'border-emerald-700 text-emerald-800'
+                      : 'border-transparent text-gray-500 hover:text-gray-700'
+                  }`}
+                >
+                  <ClipboardList className="h-4 w-4" />
+                  <span>
+                    {activeEncounter
+                      ? `Kunjungan Aktif — Sesi ke-${activeEncounter.visit_number}`
+                      : 'Asesmen Kunjungan Baru'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('HISTORY')}
+                  className={`flex items-center gap-2 border-b-2 px-5 py-3 text-xs sm:text-sm font-extrabold transition ${
+                    activeSubTab === 'HISTORY'
+                      ? isHipno
+                        ? 'border-indigo-600 text-indigo-800'
+                        : 'border-emerald-700 text-emerald-800'
+                      : 'border-transparent text-gray-500 hover:text-gray-700'
+                  }`}
+                >
+                  <History className="h-4 w-4" />
+                  <span>Riwayat Kunjungan ({encounters.length})</span>
+                </button>
+              </div>
+
+              {/* Encounter Switcher Pills when multiple visits exist */}
+              {encounters.length > 0 && activeSubTab === 'ACTIVE' && (
+                <div className="flex items-center gap-1.5 pb-2 overflow-x-auto">
+                  {encounters.slice(0, 6).map((enc) => {
+                    const selected = enc.id === activeEncounterId;
+                    const locked = enc.status === 'SIGNED_LOCKED';
+                    return (
+                      <button
+                        key={enc.id}
+                        type="button"
+                        onClick={() => setActiveEncounterId(enc.id)}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold border transition shrink-0 ${
+                          selected
+                            ? isHipno
+                              ? 'border-indigo-600 bg-indigo-600 text-white'
+                              : 'border-emerald-700 bg-emerald-700 text-white'
+                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        {locked && <Lock className="h-2.5 w-2.5" />}
+                        <span>Sesi {enc.visit_number}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {activeSubTab === 'HISTORY' ? (
+              /* TAB 2: LOCKED VISIT HISTORY */
+              <div className="space-y-3">
+                {encounters.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-gray-200 bg-white p-10 text-center space-y-2">
+                    <p className="text-sm font-bold text-gray-600">
+                      Belum ada catatan kunjungan tersimpan.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleCreateNewEncounter}
+                      className={`rounded-xl px-4 py-2 text-xs font-bold text-white ${
+                        isHipno ? 'bg-indigo-700' : 'bg-emerald-700'
+                      }`}
+                    >
+                      + Mulai Kunjungan Pertama
+                    </button>
+                  </div>
+                ) : (
+                  encounters.map((enc) => {
+                    const locked = enc.status === 'SIGNED_LOCKED';
+                    const hasFlag = isHipno
+                      ? Boolean(enc.safety_screening_json?.contraindicated)
+                      : Boolean(enc.safety_screening_json?.has_red_flag);
+
+                    return (
+                      <div
+                        key={enc.id}
+                        className={`rounded-2xl border bg-white p-5 shadow-xs space-y-3 ${
+                          locked
+                            ? isHipno
+                              ? 'border-indigo-200'
+                              : 'border-emerald-200'
+                            : 'border-amber-200'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`rounded-lg px-2.5 py-1 text-xs font-black ${
+                                isHipno
+                                  ? 'bg-indigo-100 text-indigo-950'
+                                  : 'bg-emerald-100 text-emerald-950'
+                              }`}
+                            >
+                              Sesi ke-{enc.visit_number}
+                            </span>
+                            <span className="text-xs font-semibold text-gray-500">
+                              {formatWITADateTime(enc.encounter_date || enc.created_at)}
+                            </span>
+                            {locked ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-900">
+                                <Lock className="h-3 w-3" />
+                                <span>Terkunci (SIGNED_LOCKED)</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                                <Clock className="h-3 w-3" />
+                                <span>Draft</span>
+                              </span>
+                            )}
+                            {hasFlag && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-red-100 border border-red-300 px-2.5 py-0.5 text-[10px] font-extrabold text-red-800">
+                                <ShieldAlert className="h-3 w-3" />
+                                <span>{isHipno ? 'Kontraindikasi CHt' : 'Red Flag Medis'}</span>
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveEncounterId(enc.id);
+                              setActiveSubTab('ACTIVE');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-[11px] font-bold text-gray-800 hover:bg-gray-100"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            <span>{locked ? 'Lihat Detail Terkunci' : 'Lanjutkan Isi Draft'}</span>
+                          </button>
+                        </div>
+
+                        <p className="text-xs text-gray-700 leading-relaxed bg-gray-50 rounded-xl p-3 border border-gray-100">
+                          {formatEncounterSummaryLine(domain, enc)}
+                        </p>
+
+                        {locked && enc.signed_at && (
+                          <div className="text-[10px] text-gray-400">
+                            Dikunci oleh Ahmad Jawahir Zain, CHt pada{' '}
+                            {formatWITADateTime(enc.signed_at)}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
+              /* TAB 1: ACTIVE ENCOUNTER SOAP WORKSPACE */
+              <div className="space-y-5">
+                {/* Previous Visit Summary Card (shown automatically on Visit >= 2) */}
+                {previousEncounter && (
+                  <div
+                    className={`rounded-2xl border p-4 flex items-start gap-3 text-xs ${
+                      isHipno
+                        ? 'border-indigo-200 bg-indigo-50/50 text-indigo-950'
+                        : 'border-emerald-200 bg-emerald-50/50 text-emerald-950'
+                    }`}
+                  >
+                    <History
+                      className={`h-4 w-4 shrink-0 mt-0.5 ${
+                        isHipno ? 'text-indigo-700' : 'text-emerald-700'
+                      }`}
+                    />
+                    <div className="space-y-0.5">
+                      <div className="font-extrabold">
+                        Ringkasan Sesi Sebelumnya — Sesi ke-{previousEncounter.visit_number} (
+                        {new Date(
+                          previousEncounter.encounter_date || previousEncounter.created_at
+                        ).toLocaleDateString('id-ID', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                        ):
+                      </div>
+                      <p className="leading-relaxed opacity-90">
+                        {formatEncounterSummaryLine(domain, previousEncounter)}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* 4-Step Isolated Clinic Stepper */}
+                {isHipno ? (
+                  <HypnoAssessmentStepper
+                    initialData={
+                      activeEncounter
+                        ? {
+                            client_intake_json: activeEncounter.client_intake_json,
+                            mind_profile_json: activeEncounter.mind_profile_json,
+                            safety_screening_json: activeEncounter.safety_screening_json,
+                          }
+                        : null
+                    }
+                    masterProfilePrefill={{
+                      vakog_dominant: patient.vakog_dominant,
+                      safe_place_description: patient.safe_place_description,
+                      value_preference: patient.value_preference,
+                      psychiatric_meds_notes: patient.psychiatric_meds_notes,
+                    }}
+                    isLocked={isEncounterLocked}
+                    isSaving={isSavingEncounter}
+                    onSaveDraft={handleSaveStepperDraft}
+                    onSaveAndAnalyze={handleSaveAndContinueToAi}
+                  />
+                ) : (
+                  <TotokAssessmentStepper
+                    initialData={
+                      activeEncounter
+                        ? {
+                            subjective_json: activeEncounter.subjective_json,
+                            objective_json: activeEncounter.objective_json,
+                            safety_screening_json: activeEncounter.safety_screening_json,
+                            lifestyle_json: activeEncounter.lifestyle_json,
+                          }
+                        : null
+                    }
+                    masterProfilePrefill={{
+                      occupation_posture: patient.occupation_posture,
+                      allergies_json: patient.allergies_json,
+                      medical_history_json: patient.medical_history_json,
+                      active_medications_json: patient.active_medications_json,
+                    }}
+                    isLocked={isEncounterLocked}
+                    isSaving={isSavingEncounter}
+                    onSaveDraft={handleSaveStepperDraft}
+                    onSaveAndAnalyze={handleSaveAndContinueToAi}
+                  />
+                )}
+
+                {/* Post-Session Evaluation & Lock Card (DRAFT -> SIGNED_LOCKED) */}
+                {activeEncounter && (
+                  <div
+                    className={`rounded-2xl border bg-white p-5 shadow-xs space-y-4 ${
+                      isEncounterLocked
+                        ? 'border-emerald-300 bg-emerald-50/30'
+                        : isHipno
+                        ? 'border-indigo-200'
+                        : 'border-emerald-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-gray-900 flex items-center gap-2">
+                          {isEncounterLocked ? (
+                            <Lock className="h-4 w-4 text-emerald-700" />
+                          ) : (
+                            <CheckCircle2
+                              className={`h-4 w-4 ${
+                                isHipno ? 'text-indigo-700' : 'text-emerald-700'
+                              }`}
+                            />
+                          )}
+                          <span>
+                            Penutupan Sesi ke-{activeEncounter.visit_number} & Kunci Catatan
+                          </span>
+                        </h3>
+                        <p className="text-[11px] text-klinik-muted">
+                          {isEncounterLocked
+                            ? `Catatan sudah dikunci (SIGNED_LOCKED) pada ${formatWITADateTime(
+                                activeEncounter.signed_at || activeEncounter.updated_at
+                              )} oleh Ahmad Jawahir Zain, CHt.`
+                            : 'Isi evaluasi singkat pasca-sesi lalu kunci agar catatan tidak pernah tertimpa kunjungan berikutnya.'}
+                        </p>
+                      </div>
+
+                      {isEncounterLocked && (
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3 py-1 text-[11px] font-extrabold text-white">
+                            <Lock className="h-3 w-3" />
+                            <span>Terkunci</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowUnlockModal(true)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-[11px] font-bold text-gray-700 hover:bg-gray-50"
+                          >
+                            <Unlock className="h-3 w-3" />
+                            <span>Buka Kunci Revisi</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <fieldset disabled={isEncounterLocked} className="space-y-4 disabled:opacity-90">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <label className="text-xs font-extrabold text-gray-800">
+                              {isHipno
+                                ? 'SUDS Pasca-Sesi (0–10)'
+                                : 'Skala Nyeri VAS Pasca-Sesi (0–10)'}
+                            </label>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-xs font-black text-white ${
+                                isHipno ? 'bg-indigo-700' : 'bg-emerald-700'
+                              }`}
+                            >
+                              {postScore} / 10
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={10}
+                            step={1}
+                            value={postScore}
+                            onChange={(e) => setPostScore(Number(e.target.value))}
+                            className="w-full h-2 rounded-lg cursor-pointer accent-emerald-700"
+                          />
+                        </div>
+
+                        {isHipno && (
+                          <div className="space-y-1.5">
+                            <label className="block text-xs font-extrabold text-gray-800">
+                              Anchor Cue yang Dikunci (untuk dipakai mandiri klien)
+                            </label>
+                            <input
+                              type="text"
+                              value={anchorCue}
+                              onChange={(e) => setAnchorCue(e.target.value)}
+                              placeholder='Contoh: Sentuh dada + tarik napas 4 detik sambil ucap "Tenang & Aman"'
+                              className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-xs focus:border-indigo-600 focus:outline-hidden"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-extrabold text-gray-800">
+                          {isHipno
+                            ? 'Catatan Respons Sesi & Kedalaman Relaksasi Klien'
+                            : 'Catatan Titik yang Dieksekusi & Respons Pasien di Meja Terapi'}
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={closingNotes}
+                          onChange={(e) => setClosingNotes(e.target.value)}
+                          placeholder={
+                            isHipno
+                              ? 'Catat respons klien saat induksi/terapi inti, perubahan ekspresi, dan arahan latihan di rumah...'
+                              : 'Catat titik totok saraf yang dieksekusi, respon pelepasan spasme, dan perubahan gerak setelah sesi...'
+                          }
+                          className="w-full rounded-xl border border-gray-200 p-3 text-xs focus:border-klinik-primary focus:outline-hidden"
+                        />
+                      </div>
+                    </fieldset>
+
+                    {!isEncounterLocked && (
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          onClick={handleSignAndLockEncounter}
+                          disabled={isSigning}
+                          className={`inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50 ${
+                            isHipno
+                              ? 'bg-indigo-700 hover:bg-indigo-800'
+                              : 'bg-emerald-700 hover:bg-emerald-800'
+                          }`}
+                        >
+                          {isSigning ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Lock className="h-4 w-4" />
+                          )}
+                          <span>Tandai Selesai & Kunci Catatan Sesi</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Unlock Reason Modal */}
+      {showUnlockModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-6 shadow-2xl space-y-4">
+            <h3 className="text-sm font-extrabold text-gray-900">
+              Buka Kunci Catatan Sesi ke-{activeEncounter?.visit_number}
+            </h3>
+            <p className="text-xs text-gray-600 leading-relaxed">
+              Demi integritas rekam medis klinis, masukkan alasan revisi (minimal 5 karakter). Jejak
+              waktu & alasan pembukaan kunci akan dicatat otomatis pada catatan sesi.
+            </p>
+            <textarea
+              rows={2}
+              value={unlockReason}
+              onChange={(e) => setUnlockReason(e.target.value)}
+              placeholder="Contoh: Koreksi angka tensi sistolik yang keliru ketik."
+              className="w-full rounded-xl border border-gray-200 p-2.5 text-xs focus:border-klinik-primary focus:outline-hidden"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowUnlockModal(false)}
+                className="flex-1 rounded-xl bg-gray-100 py-2 text-xs font-bold text-gray-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleUnlockEncounter}
+                disabled={isUnlocking || unlockReason.trim().length < 5}
+                className="flex-1 rounded-xl bg-amber-600 py-2 text-xs font-extrabold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {isUnlocking ? 'Membuka...' : 'Konfirmasi Buka Kunci'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Follow-Up Booking Modal */}
+      <QuickFollowUpBookingModal
+        isOpen={isFollowUpOpen}
+        preselectedPatient={preselectedFollowUp}
+        defaultDaysAhead={4}
+        onClose={() => setIsFollowUpOpen(false)}
+        onSuccess={() => {
+          fetchPatientEmr(activeEncounterId);
+        }}
+      />
+    </div>
+  );
+}

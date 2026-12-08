@@ -18,6 +18,7 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
 import { parseAppointmentServiceMeta, type ServicePackageKey, type SessionFormat } from '@/lib/utils/service-meta';
+import { resolveClinicDomain } from '@/lib/clinic/dual-clinic';
 import {
   extractCleanComplaint,
   isAppointmentCancelled,
@@ -537,7 +538,22 @@ export default function PatientExaminationRoomPage({
             <span>Kembali ke Antrean Jadwal</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const targetDomain = resolveClinicDomain({ serviceKey: lastServiceKey });
+                router.push(`/admin/clinic/${targetDomain}/patients/${patientId}`);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition ${
+                resolveClinicDomain({ serviceKey: lastServiceKey }) === 'hipnoterapi'
+                  ? 'bg-indigo-700 hover:bg-indigo-800'
+                  : 'bg-emerald-700 hover:bg-emerald-800'
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>Rekam Medis V3 (4-Langkah & Grafik)</span>
+            </button>
             <span className="text-xs text-klinik-muted">Kelengkapan Data Klinis:</span>
             <span className="rounded-full bg-klinik-primary px-3 py-1 text-xs font-bold text-white">
               {confidenceScore}%

@@ -1135,7 +1135,8 @@ export default function AdminDashboardPage() {
                     const sessionPkgMeta = parseSessionPackageTag(appt.notes);
                     const totalActiveVisitsForPatient = visitSeq?.totalVisits || 1;
                     const cleanComplaint = extractCleanComplaint({ appointmentNotes: appt.notes });
-                    const patientDetailHref = `/admin/patients/${appt.patient_id}`;
+                    const apptDomain = getAppointmentDomain(appt);
+                    const patientDetailHref = `/admin/clinic/${apptDomain}/patients/${appt.patient_id}`;
 
                     const isOverlapping = isAllTodayWorkspace && overlappingTodayIds.has(appt.id);
 
@@ -1299,7 +1300,11 @@ export default function AdminDashboardPage() {
                             <div className="flex flex-wrap items-center justify-end gap-1.5">
                               <Link
                                 href={patientDetailHref}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1 text-[11px] font-extrabold text-white shadow-2xs hover:bg-emerald-800 transition"
+                                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-extrabold text-white shadow-2xs transition ${
+                                  apptDomain === 'hipnoterapi'
+                                    ? 'bg-indigo-700 hover:bg-indigo-800'
+                                    : 'bg-emerald-700 hover:bg-emerald-800'
+                                }`}
                               >
                                 <Sparkles className="h-3 w-3 text-klinik-gold" />
                                 <span>Periksa (AI)</span>

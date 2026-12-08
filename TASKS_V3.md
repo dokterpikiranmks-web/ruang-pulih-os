@@ -37,17 +37,23 @@ Dokumen pelacakan eksekusi bertahap untuk transformasi Ruang Pulih OS V3 dengan 
 
 ---
 
-## FASE B — EMR Klinik Totok Saraf & Staged AI Pipeline 2-Tahap (`ts_*`)
+## FASE B — Kuesioner Klinik 4-Langkah, Encounter SOAP Terkunci & Grafik Progres Longitudinal
 
-- [ ] **B.1 Halaman Rekam Medis Totok Saraf (`/admin/clinic/ts/[id]`)**
-  - Profil permanen `ts_patients` (alergi, riwayat operasi/cedera, obat aktif, postur kerja) + timeline `ts_encounters`.
-- [ ] **B.2 Form Kuesioner 4-Langkah Meja Terapi**
-  - Subjektif & VAS → Objektif (Tensi, Gula Darah, 3 Tes Gerak, Palpasi) → Skrining 5 Red Flag → Gaya Hidup & Eksekusi Titik.
-- [ ] **B.3 Staged AI Pipeline 2-Tahap Totok Saraf**
-  - Stage 1: Clinical Reasoner (`ai_reasoning_json`).
-  - Stage 2: Protokol Praktisi + Peta Harta Karun (`ai_protocol_json`).
-- [ ] **B.4 Finalisasi & Penguncian Encounter (`SIGNED_LOCKED`)**
-  - Pencatatan `post_session_vas`, `practitioner_execution_notes`, dan tanda tangan digital `Ahmad Jawahir Zain, CHt`.
+- [x] **B.1 API Encounter Longitudinal & Auto-Sync Profil Master (`/api/admin/clinic/`)**
+  - `GET /api/admin/clinic/patients/[id]?domain=totok_saraf|hipnoterapi` (dukung domain ID maupun fallback `legacy_patient_id`).
+  - `POST /api/admin/clinic/encounters` (`visit_number` otomatis +1, status `DRAFT`, auto-sync profil master).
+  - `PATCH /api/admin/clinic/encounters/[encounterId]` (proteksi HTTP 409 untuk `SIGNED_LOCKED`, dukungan `unlock` beralasan revisi).
+  - `POST /api/admin/clinic/encounters/[encounterId]/sign` (evaluasi pasca-sesi VAS/SUDS + Anchor + kunci `SIGNED_LOCKED`).
+- [x] **B.2 Dua Kuesioner Klinik 4-Langkah Terpisah Total**
+  - `TotokAssessmentStepper.tsx` (Tema Emerald, ±2 menit: Keluhan & VAS → Objektif Tensi/GDS/3 Tes Gerak/Palpasi → Obat Rutin & 5 Red Flag → Kebiasaan & Catatan, auto-save per langkah).
+  - `HypnoAssessmentStepper.tsx` (Tema Indigo, ±3 menit standar CHt: Verbatim & SUDS → Peta 4P & Somatic Signal → VAKOG, Safe Place & Nilai → Obat Psikiatri & 3 Kontraindikasi CHt).
+- [x] **B.3 Grafik Tren Progres Longitudinal Pure SVG & Halaman EMR Dual-Klinik**
+  - `LongitudinalProgressChart.tsx` (SVG murni tanpa library chart berat: VAS Pra vs Pasca + Tensi/GDS; SUDS Pra vs Pasca + % penurunan + Anchor).
+  - Halaman `/admin/clinic/[domain]/patients/[id]` lengkap dengan Header Profil Master, Ringkasan Sesi Sebelumnya, Tab Kunjungan Aktif vs Riwayat Terkunci, dan kartu Penutupan Sesi (`DRAFT` → `SIGNED_LOCKED`).
+  - Integrasi tautan dari `/admin`, `ClinicPatientDirectory`, dan `/admin/patients/[id]`.
+- [x] **B.4 Gerbang Build-Test-Pass & Deploy Fase B**
+  - Suite `scripts/test-clinic-stepper-emr.mjs` terdaftar di `npm run test:all`.
+  - Verifikasi `npx tsc --noEmit`, `npm run test:all`, dan `npm run build` 100% PASS, lalu commit & push ke `origin main`.
 
 ---
 

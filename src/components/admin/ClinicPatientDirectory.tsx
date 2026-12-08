@@ -270,7 +270,7 @@ export default function ClinicPatientDirectory({
               </thead>
               <tbody className="divide-y divide-gray-100 font-medium text-gray-700">
                 {patients.map((pt) => {
-                  const medicalRecordHref = `/admin/patients/${pt.legacy_patient_id || pt.id}`;
+                  const medicalRecordHref = `/admin/clinic/${domain}/patients/${pt.id}`;
                   const defaultServiceKey = isHipno ? 'HIPNOTERAPI_LENGKAP' : 'SINGLE_150K';
 
                   return (
