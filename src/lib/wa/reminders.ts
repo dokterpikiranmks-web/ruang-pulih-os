@@ -18,6 +18,7 @@ import {
   getWITAParts,
 } from '@/lib/utils/timezone';
 import {
+  inferSlotDurationMinutes,
   parseAppointmentServiceMeta,
   SERVICE_PACKAGE_CATALOG,
   type ServiceCategory,
@@ -165,6 +166,10 @@ export function buildBookingTicketMessage(params: {
       ? `\n🔁 *Kunjungan:* Sesi ke-${resolvedVisitNumber} (Lanjutan)`
       : '';
   const format = params.sessionFormat || meta.format;
+  const durationMinutes = inferSlotDurationMinutes(
+    params.slotStart,
+    params.serviceKey || ('key' in meta ? meta.key : meta.serviceKey)
+  );
 
   const noMobileFormNote =
     'Catatan: Tidak perlu isi formulir dari HP — pemeriksaan & pendataan keluhan dilakukan langsung saat Anda tiba di klinik.';
@@ -173,6 +178,7 @@ export function buildBookingTicketMessage(params: {
     const gatewayMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
 *Jadwal Sesi:* ${formattedDateTime}${visitLineGateway}
+*Estimasi Durasi:* ${durationMinutes} menit
 *Format:* ${format === 'ONLINE' ? 'Online via Video Call' : 'Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)'}
 *Pilihan Layanan:* ${serviceSummaryLine}
 
@@ -188,6 +194,7 @@ Sampai jumpa di sesi Anda!`;
     const manualMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
 📅 *Jadwal Sesi:* ${formattedDateTime}${visitLineManual}
+⏱️ *Estimasi Durasi:* ${durationMinutes} menit
 📍 *Format:* ${format === 'ONLINE' ? 'Online via Video Call' : `Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (${gmapsUrl})`}
 🏷️ *Pilihan Layanan:* ${serviceSummaryLine}
 
@@ -206,6 +213,7 @@ Sampai jumpa di sesi Anda!`;
   const gatewayMessage = `Halo *${params.fullName}*, jadwal *Totok Saraf* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
 *Jadwal Terapi:* ${formattedDateTime}${visitLineGateway}
+*Estimasi Durasi:* ${durationMinutes} menit
 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)
 *Pilihan Paket:* ${serviceSummaryLine}
 

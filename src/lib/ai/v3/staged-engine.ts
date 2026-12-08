@@ -476,7 +476,7 @@ export function buildTotokStage2Fallback(
     patient_treasure_map: {
       aha_mirror_letter: isRedFlag
         ? `Yth. Bapak/Ibu ${name}, keselamatan Anda adalah prioritas tertinggi di Ruang Pulih Makassar. Dari pemeriksaan hari ini, tubuh Anda mengirimkan sinyal kewaspadaan medis (${brief.redFlagReasons.join(', ')}) yang perlu dipastikan terlebih dahulu melalui pemeriksaan fasilitas medis. Kami (Ahmad Jawahir Zain, CHt) sengaja menahan terapi fisik hari ini demi melindungi Anda, dan siap mendampingi ikhtiar pemulihan terarah setelah kondisi dinyatakan aman.`
-        : `Yth. Bapak/Ibu ${name}, rasa tidak nyaman pada ${locs} (${side}, VAS ${vas}/10) yang selama ini mengganggu bukanlah sekadar "salah urat" biasa. Saat aktivitas harian (${ctx.lifestyle.dominant_activity || 'postur kerja'}) berlangsung terus-menerus, otot penyangga masuk ke mode proteksi (${palpation}) dan mempersempit kelonggaran jalur saraf. Melalui ikhtiar pemulihan terarah bersama Ahmad Jawahir Zain, CHt hari ini, kita membuka ulang simpul ketegangan tersebut agar tubuh dapat memulihkan kelenturannya secara terukur dalam 21 hari ke depan.`,
+        : `Yth. Bapak/Ibu ${name}, rasa tidak nyaman pada ${locs} (${side}, VAS ${vas}/10) yang selama ini mengganggu bukanlah sekadar "salah urat" biasa. Saat aktivitas harian (${ctx.lifestyle.dominant_activity || 'postur kerja'}) berlangsung terus-menerus, otot penyangga masuk ke mode proteksi yang kaku dan mempersempit kelonggaran jalur saraf. Melalui ikhtiar pemulihan terarah bersama Ahmad Jawahir Zain, CHt hari ini, kita membuka ulang simpul ketegangan tersebut agar tubuh dapat memulihkan kelenturannya secara terukur dalam 21 hari ke depan.`,
       recovery_phases_21_days: [
         {
           phase_label: 'Pos 1: Redakan Alarm',

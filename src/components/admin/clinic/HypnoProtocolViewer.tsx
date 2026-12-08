@@ -19,6 +19,7 @@ import {
   Compass,
   Heart,
   Zap,
+  Printer,
 } from 'lucide-react';
 import type { HypnoStage1Output, HypnoStage2Output } from '@/lib/ai/v3/staged-engine';
 import type { QualityAuditReport } from '@/lib/ai/v3/quality-critic';
@@ -27,6 +28,8 @@ import type { StoredMeta } from '@/components/admin/clinic/TotokProtocolViewer';
 interface HypnoProtocolViewerProps {
   stage1: (HypnoStage1Output & { _meta?: StoredMeta }) | null;
   stage2: (HypnoStage2Output & { quality_audit?: QualityAuditReport | null; _meta?: StoredMeta }) | null;
+  patientId?: string;
+  encounterId?: string;
   patientWa: string;
   isLocked?: boolean;
   runningStage: 0 | 1 | 2;
@@ -81,6 +84,8 @@ function renderScriptWithCueHighlights(text: string) {
 export default function HypnoProtocolViewer({
   stage1,
   stage2,
+  patientId,
+  encounterId,
   patientWa,
   isLocked = false,
   runningStage,
@@ -114,6 +119,14 @@ export default function HypnoProtocolViewer({
   const waUrl = cleanWaDigits
     ? `https://wa.me/${cleanWaDigits}?text=${encodeURIComponent(waText)}`
     : '#';
+  const printPatientUrl =
+    patientId && encounterId
+      ? `/admin/clinic/hipnoterapi/patients/${encodeURIComponent(patientId)}/print?encounterId=${encodeURIComponent(encounterId)}&mode=patient`
+      : null;
+  const printPractitionerScriptUrl =
+    patientId && encounterId
+      ? `/admin/clinic/hipnoterapi/patients/${encodeURIComponent(patientId)}/print?encounterId=${encodeURIComponent(encounterId)}&mode=practitioner_script`
+      : null;
 
   const handleCopyWa = () => {
     if (!waText) return;
@@ -184,9 +197,20 @@ export default function HypnoProtocolViewer({
             </div>
           </div>
 
-          {!isLocked && runningStage === 0 && (
+          {runningStage === 0 && (
             <div className="flex flex-wrap items-center gap-2">
-              {hasStage1 && (
+              {hasStage2 && printPatientUrl && (
+                <a
+                  href={printPatientUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-xl bg-indigo-800 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-2xs hover:bg-indigo-900 transition"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Cetak / Simpan PDF Peta Pasien (A4)</span>
+                </a>
+              )}
+              {!isLocked && hasStage1 && (
                 <button
                   type="button"
                   onClick={onRegenerateStage2}
@@ -196,14 +220,16 @@ export default function HypnoProtocolViewer({
                   <span>Regenerasi Tahap 2</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onRunFullPipeline}
-                className="inline-flex items-center gap-1 rounded-xl bg-indigo-700 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-indigo-800 transition"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                <span>Susun Ulang Penuh</span>
-              </button>
+              {!isLocked && (
+                <button
+                  type="button"
+                  onClick={onRunFullPipeline}
+                  className="inline-flex items-center gap-1 rounded-xl bg-indigo-700 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-indigo-800 transition"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Susun Ulang Penuh</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -417,18 +443,32 @@ export default function HypnoProtocolViewer({
                           Penanda jeda & intonasi disorot warna kuning lembut agar mudah dipandu.
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setLargeFont((v) => !v)}
-                        className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
-                          largeFont
-                            ? 'border-indigo-700 bg-indigo-700 text-white'
-                            : 'border-indigo-300 bg-white text-indigo-900 hover:bg-indigo-50'
-                        }`}
-                      >
-                        <Type className="h-3.5 w-3.5" />
-                        <span>{largeFont ? 'Huruf Besar Aktif (A+)' : 'Perbesar Huruf (A+)'}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {printPractitionerScriptUrl && (
+                          <a
+                            href={printPractitionerScriptUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-xl border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-900 hover:bg-red-100 transition"
+                            title="Cetak skrip sesi khusus pegangan praktisi (jangan diberikan ke pasien)"
+                          >
+                            <Printer className="h-3.5 w-3.5 text-red-700" />
+                            <span>Cetak Skrip Sesi (Internal)</span>
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setLargeFont((v) => !v)}
+                          className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                            largeFont
+                              ? 'border-indigo-700 bg-indigo-700 text-white'
+                              : 'border-indigo-300 bg-white text-indigo-900 hover:bg-indigo-50'
+                          }`}
+                        >
+                          <Type className="h-3.5 w-3.5" />
+                          <span>{largeFont ? 'Huruf Besar Aktif (A+)' : 'Perbesar Huruf (A+)'}</span>
+                        </button>
+                      </div>
                     </div>
 
                     {/* Quick Jump Pills across 6 segments */}
@@ -493,6 +533,19 @@ export default function HypnoProtocolViewer({
               </div>
             ) : (
               <>
+                {printPatientUrl && (
+                  <div className="flex justify-end">
+                    <a
+                      href={printPatientUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-indigo-800 transition"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>Cetak / Simpan PDF Peta Pasien (A4)</span>
+                    </a>
+                  </div>
+                )}
                 <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-5 space-y-2 text-xs">
                   <div className="font-black text-indigo-950 text-sm">
                     Surat Cermin Bebas Menyalahkan Diri — Ahmad Jawahir Zain, CHt

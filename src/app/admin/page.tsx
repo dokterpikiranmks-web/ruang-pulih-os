@@ -1697,6 +1697,7 @@ export default function AdminDashboardPage() {
       {/* Manual Booking Modal */}
       <ManualBookingModal
         isOpen={isManualBookingOpen}
+        activeWorkspace={activeDirectoryDomain}
         onClose={() => setIsManualBookingOpen(false)}
         onSuccess={() => {
           fetchDashboardData();
@@ -1706,6 +1707,7 @@ export default function AdminDashboardPage() {
       {/* Quick Repeat Follow-Up Booking Modal (Mode 1: Locked to Patient) */}
       <QuickFollowUpBookingModal
         isOpen={!!followUpPatient}
+        activeWorkspace={activeDirectoryDomain}
         preselectedPatient={followUpPatient}
         defaultDaysAhead={4}
         onClose={() => setFollowUpPatient(null)}

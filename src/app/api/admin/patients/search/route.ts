@@ -7,6 +7,7 @@ import {
   type MinimalIntakeRow,
   type MinimalPatientRow,
 } from '@/lib/appointments/repeat-booking';
+import { resolveClinicDomain } from '@/lib/clinic/dual-clinic';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,9 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const rawQ = (searchParams.get('q') || '').trim();
+    const domainFilter = (searchParams.get('domain') || '').trim().toLowerCase();
+    const preferredDomain =
+      domainFilter === 'hipnoterapi' || domainFilter === 'totok_saraf' ? domainFilter : null;
     const isEmptyQuery = rawQ.length === 0;
     const limitCount = isEmptyQuery ? 8 : 10;
 
@@ -128,11 +132,21 @@ export async function GET(request: Request) {
         .order('updated_at', { ascending: false }),
     ]);
 
-    const enriched = enrichPatientsWithVisitStats(
+    const allEnriched = enrichPatientsWithVisitStats(
       rawPatients,
       (apptsRes.data || []) as unknown as MinimalAppointmentRow[],
       (intakesRes.data || []) as unknown as MinimalIntakeRow[]
-    ).slice(0, limitCount);
+    );
+
+    if (preferredDomain) {
+      allEnriched.sort((a, b) => {
+        const matchA = resolveClinicDomain(a.last_service_type) === preferredDomain ? 1 : 0;
+        const matchB = resolveClinicDomain(b.last_service_type) === preferredDomain ? 1 : 0;
+        return matchB - matchA;
+      });
+    }
+
+    const enriched = allEnriched.slice(0, limitCount);
 
     return NextResponse.json({
       success: true,

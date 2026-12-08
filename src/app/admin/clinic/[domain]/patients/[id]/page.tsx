@@ -1014,6 +1014,8 @@ export default function DualClinicPatientEmrPage({
                   <div id="v3-staged-ai-section" className="scroll-mt-24">
                     {isHipno ? (
                       <HypnoProtocolViewer
+                        patientId={patient.id}
+                        encounterId={activeEncounter.id}
                         stage1={
                           activeEncounter.ai_formulation_json?.formulation_4p
                             ? activeEncounter.ai_formulation_json
@@ -1034,6 +1036,8 @@ export default function DualClinicPatientEmrPage({
                       />
                     ) : (
                       <TotokProtocolViewer
+                        patientId={patient.id}
+                        encounterId={activeEncounter.id}
                         stage1={
                           activeEncounter.ai_reasoning_json?.primary_hypothesis
                             ? activeEncounter.ai_reasoning_json

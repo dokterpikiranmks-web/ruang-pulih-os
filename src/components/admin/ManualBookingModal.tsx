@@ -80,6 +80,7 @@ interface ManualBookingModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  activeWorkspace?: 'totok_saraf' | 'hipnoterapi';
 }
 
 function getWITADateOffset(daysOffset: number): string {
@@ -95,6 +96,7 @@ export default function ManualBookingModal({
   isOpen,
   onClose,
   onSuccess,
+  activeWorkspace = 'totok_saraf',
 }: ManualBookingModalProps) {
   // Top-level Mode Tab: Pasien Baru vs Pasien Lama (Tanpa Ketik Ulang)
   const [bookingTab, setBookingTab] = useState<'NEW' | 'EXISTING'>('NEW');
@@ -155,7 +157,9 @@ export default function ManualBookingModal({
       setAge('');
       setAddress('');
       setComplaintSummary('');
-      setPackageType('SINGLE_150K');
+      setPackageType(
+        activeWorkspace === 'hipnoterapi' ? 'HIPNOTERAPI_LENGKAP' : 'SINGLE_150K'
+      );
       setSessionFormat('OFFLINE');
       setIsPackageSession(false);
       setSendWa(true);
@@ -166,7 +170,7 @@ export default function ManualBookingModal({
       setIsResending(false);
       setCopiedTicket(false);
     }
-  }, [isOpen]);
+  }, [isOpen, activeWorkspace]);
 
   // Fetch 8 latest patients immediately when switching to 'EXISTING' tab + debounced search on query
   useEffect(() => {
@@ -178,9 +182,10 @@ export default function ManualBookingModal({
       async () => {
         setIsSearching(true);
         try {
-          const url = trimmed
-            ? `/api/admin/patients/search?q=${encodeURIComponent(trimmed)}`
-            : `/api/admin/patients/search`;
+          const params = new URLSearchParams();
+          if (trimmed) params.set('q', trimmed);
+          if (activeWorkspace) params.set('domain', activeWorkspace);
+          const url = `/api/admin/patients/search?${params.toString()}`;
           const res = await fetch(url, { cache: 'no-store' });
           const data = await res.json();
           if (!cancelled && res.ok) {
@@ -199,7 +204,7 @@ export default function ManualBookingModal({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isOpen, bookingTab, searchQuery]);
+  }, [isOpen, bookingTab, searchQuery, activeWorkspace]);
 
   // Fetch slots when selectedDate or package category changes
   const activeCategory = SERVICE_PACKAGE_CATALOG[packageType].category;

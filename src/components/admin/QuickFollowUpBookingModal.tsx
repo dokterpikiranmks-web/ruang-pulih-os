@@ -90,6 +90,7 @@ export interface QuickFollowUpBookingModalProps {
   onSuccess: () => void;
   preselectedPatient?: PreselectedRepeatPatient | null;
   defaultDaysAhead?: number;
+  activeWorkspace?: 'totok_saraf' | 'hipnoterapi';
 }
 
 function getWITADateStringOffset(daysOffset: number): string {
@@ -119,6 +120,7 @@ export default function QuickFollowUpBookingModal({
   onSuccess,
   preselectedPatient = null,
   defaultDaysAhead = 4,
+  activeWorkspace = 'totok_saraf',
 }: QuickFollowUpBookingModalProps) {
   const isLockedMode = Boolean(preselectedPatient?.id);
 
@@ -208,12 +210,14 @@ export default function QuickFollowUpBookingModal({
       applyPatientPrefill(preselectedPatient);
     } else {
       setSelectedPatient(null);
-      setServiceKey('SINGLE_150K');
+      setServiceKey(
+        activeWorkspace === 'hipnoterapi' ? 'HIPNOTERAPI_LENGKAP' : 'SINGLE_150K'
+      );
       setSessionFormat('OFFLINE');
       setComplaintNote('');
       setIsPackageSession(false);
     }
-  }, [isOpen, preselectedPatient, defaultDaysAhead, applyPatientPrefill]);
+  }, [isOpen, preselectedPatient, defaultDaysAhead, applyPatientPrefill, activeWorkspace]);
 
   // Mode 2: Fetch recent patients immediately & filter on query
   useEffect(() => {
@@ -224,9 +228,10 @@ export default function QuickFollowUpBookingModal({
       async () => {
         setIsSearching(true);
         try {
-          const url = searchQuery.trim()
-            ? `/api/admin/patients/search?q=${encodeURIComponent(searchQuery.trim())}`
-            : `/api/admin/patients/search`;
+          const params = new URLSearchParams();
+          if (searchQuery.trim()) params.set('q', searchQuery.trim());
+          if (activeWorkspace) params.set('domain', activeWorkspace);
+          const url = `/api/admin/patients/search?${params.toString()}`;
           const res = await fetch(url, { cache: 'no-store' });
           const data = await res.json();
           if (!cancelled && res.ok) {
@@ -245,7 +250,7 @@ export default function QuickFollowUpBookingModal({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isOpen, isLockedMode, selectedPatient, searchQuery]);
+  }, [isOpen, isLockedMode, selectedPatient, searchQuery, activeWorkspace]);
 
   // Fetch real-time WITA slots when date or service category changes
   const activeCategory = SERVICE_PACKAGE_CATALOG[serviceKey].category;

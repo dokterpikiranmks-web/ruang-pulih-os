@@ -20,6 +20,7 @@ import {
   Leaf,
   Utensils,
   Compass,
+  Printer,
 } from 'lucide-react';
 import type { TotokStage1Output, TotokStage2Output } from '@/lib/ai/v3/staged-engine';
 import type { QualityAuditReport } from '@/lib/ai/v3/quality-critic';
@@ -34,6 +35,8 @@ export interface StoredMeta {
 interface TotokProtocolViewerProps {
   stage1: (TotokStage1Output & { _meta?: StoredMeta }) | null;
   stage2: (TotokStage2Output & { quality_audit?: QualityAuditReport | null; _meta?: StoredMeta }) | null;
+  patientId?: string;
+  encounterId?: string;
   patientWa: string;
   isLocked?: boolean;
   runningStage: 0 | 1 | 2;
@@ -46,6 +49,8 @@ interface TotokProtocolViewerProps {
 export default function TotokProtocolViewer({
   stage1,
   stage2,
+  patientId,
+  encounterId,
   patientWa,
   isLocked = false,
   runningStage,
@@ -75,6 +80,10 @@ export default function TotokProtocolViewer({
   const waUrl = cleanWaDigits
     ? `https://wa.me/${cleanWaDigits}?text=${encodeURIComponent(waText)}`
     : '#';
+  const printPatientUrl =
+    patientId && encounterId
+      ? `/admin/clinic/totok_saraf/patients/${encodeURIComponent(patientId)}/print?encounterId=${encodeURIComponent(encounterId)}&mode=patient`
+      : null;
 
   const handleCopyWa = () => {
     if (!waText) return;
@@ -145,9 +154,20 @@ export default function TotokProtocolViewer({
             </div>
           </div>
 
-          {!isLocked && runningStage === 0 && (
+          {runningStage === 0 && (
             <div className="flex flex-wrap items-center gap-2">
-              {hasStage1 && (
+              {hasStage2 && printPatientUrl && (
+                <a
+                  href={printPatientUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-800 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-2xs hover:bg-emerald-900 transition"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Cetak / Simpan PDF Peta Pasien (A4)</span>
+                </a>
+              )}
+              {!isLocked && hasStage1 && (
                 <button
                   type="button"
                   onClick={onRegenerateStage2}
@@ -157,14 +177,16 @@ export default function TotokProtocolViewer({
                   <span>Regenerasi Tahap 2</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onRunFullPipeline}
-                className="inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-emerald-800 transition"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                <span>Susun Ulang Penuh</span>
-              </button>
+              {!isLocked && (
+                <button
+                  type="button"
+                  onClick={onRunFullPipeline}
+                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-emerald-800 transition"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Susun Ulang Penuh</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -436,6 +458,19 @@ export default function TotokProtocolViewer({
             ) : (
               <>
                 {/* Surat Cermin Aha! Moment */}
+                {printPatientUrl && (
+                  <div className="flex justify-end">
+                    <a
+                      href={printPatientUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-800 transition"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>Cetak / Simpan PDF Peta Pasien (A4)</span>
+                    </a>
+                  </div>
+                )}
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-5 space-y-2 text-xs">
                   <div className="font-black text-emerald-950 text-sm">
                     Surat Cermin Aha! Moment — Ahmad Jawahir Zain, CHt

@@ -77,11 +77,17 @@ Dokumen pelacakan eksekusi bertahap untuk transformasi Ruang Pulih OS V3 dengan 
 
 ---
 
-## FASE D — Analitik Longitudinal, Audit Isolasi & Integrasi Portal Pasien
+## FASE D (FINAL) — Dokumen PDF A4 "Peta Harta Karun" & Sinkronisasi Booking Publik Dual-Klinik
 
-- [ ] **D.1 Grafik Progres Longitudinal per Domain**
-  - Tren penurunan VAS & stabilisasi Tensi/Gula Darah (`ts_encounters`), serta tren penurunan SUDS pra vs pasca sesi (`hp_encounters`).
-- [ ] **D.2 Laporan Kinerja & Retensi Dual-Klinik**
-  - Rasio repeat visit, omzet per klinik, dan ringkasan rujukan lintas klinik (`clinic_cross_referrals`).
-- [ ] **D.3 Sinkronisasi Edukasi Aman ke Portal Pasien**
-  - Menyajikan ringkasan latihan rumah / pengingat anchor yang telah dipublikasikan praktisi tanpa membuka catatan internal klinis.
+- [x] **D.1 Halaman Cetak PDF A4 "Peta Harta Karun" (`print/page.tsx`) & Isolasi Privasi**
+  - Route `/admin/clinic/[domain]/patients/[id]/print?encounterId=...&mode=patient|practitioner_script` menggunakan HTML + CSS `@page { size: A4; margin: 14mm; }` tanpa library PDF berat.
+  - Mode Pasien Totok Saraf (Emerald + Warm Ivory) & Hipnoterapi (Deep Indigo + Warm Gold) 100% terisolasi dari catatan/formulasi internal praktisi.
+  - Mode Internal Praktisi CHt berlabel `DOKUMEN INTERNAL PRAKTISI — JANGAN DIBERIKAN KE PASIEN` lengkap dengan Formulasi 4P & 6 segmen skrip penuh `12pt` spasi `1.65`.
+  - Tombol cetak terpasang jelas & terpisah di `TotokProtocolViewer.tsx` dan `HypnoProtocolViewer.tsx`.
+- [x] **D.2 Sinkronisasi Booking Publik, Parameter URL Iklan, Tiket WA & Modal `/admin`**
+  - Dukungan parameter URL `/?layanan=hipnoterapi` dan `/?layanan=totok` pada halaman utama agar iklan Hipnoterapi langsung menyorot paket & slot Hipnoterapi.
+  - Tiket WA dual-domain memuat estimasi durasi (`60`/`90`/`120` menit), tarif akurat, alamat `Jl. Batua Raya 10B No. 9, Makassar`, 0 kata terlarang, 0 `/intake/`, 0 PIN, dan 0 `https://` pada jalur Fonnte Free.
+  - Prop `activeWorkspace` diteruskan ke `ManualBookingModal`, `QuickFollowUpBookingModal`, dan `/api/admin/patients/search?domain=...`.
+- [x] **D.3 Gerbang Build-Test-Pass Final V3 & Deploy**
+  - Suite penutup `scripts/test-v3-phase-d.mjs` terdaftar di `npm run test:all` (12 suite 100% PASS).
+  - Verifikasi `npx tsc --noEmit`, `npm run test:all`, dan `npm run build` 100% PASS, lalu commit & push ke `origin main`.

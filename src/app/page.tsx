@@ -153,9 +153,31 @@ export default function Home() {
     process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
     'https://maps.google.com/?q=Ruang+Pulih+Makassar';
 
-  // 1. Capture UTM parameters upon landing
+  // 1. Capture UTM parameters & honor optional ?layanan=hipnoterapi | ?layanan=totok URL parameter
   useEffect(() => {
     captureAndStoreUTM();
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const layanan = (params.get('layanan') || params.get('service') || '').trim().toLowerCase();
+    if (layanan === 'hipnoterapi' || layanan === 'hipno' || layanan === 'hp') {
+      setComplaintTab('PIKIRAN');
+      setSelectedServiceKey('HIPNOTERAPI_LENGKAP');
+      setSelectedComplaintPrefill('Lambung / Cemas / Tidur');
+      if (window.location.hash === '#booking' || params.get('scroll') === 'booking') {
+        setTimeout(() => {
+          document.getElementById('booking')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+      }
+    } else if (layanan === 'totok' || layanan === 'totok_saraf' || layanan === 'ts') {
+      setComplaintTab('FISIK');
+      setSelectedServiceKey('SINGLE_150K');
+      setSelectedSessionFormat('OFFLINE');
+      if (window.location.hash === '#booking' || params.get('scroll') === 'booking') {
+        setTimeout(() => {
+          document.getElementById('booking')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+      }
+    }
   }, []);
 
   // 2. Auto-hide sticky mobile CTA when user is already inside #booking
