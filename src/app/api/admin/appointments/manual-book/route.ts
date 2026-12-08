@@ -21,6 +21,7 @@ import {
 } from '@/lib/appointments/repeat-booking';
 import { buildPreVisitReminderInserts } from '@/lib/wa/reminders';
 import { deliverBookingTicketWithFallback } from '@/lib/wa/ticket-delivery';
+import { syncAppointmentToDualClinic } from '@/lib/clinic/dual-clinic';
 
 export const dynamic = 'force-dynamic';
 
@@ -185,6 +186,19 @@ export async function POST(request: Request) {
 
     const appointmentId = appointment.id;
     const nowMs = Date.now();
+
+    // 5b. Dual-Clinic V3 Auto-Routing & Isolated Domain Patient Sync (fail-safe if migration 008 not yet applied)
+    const dualClinicSync = await syncAppointmentToDualClinic(admin, {
+      appointmentId,
+      legacyPatientId: patientId,
+      fullName: resolvedName,
+      waNumber: normalizedPhone,
+      age: payload.age ?? null,
+      serviceKey,
+      packageType: toDbPackageType(serviceKey),
+      notes: taggedNotes,
+      slotStart: payload.slot_start,
+    });
     const gmapsUrl =
       process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
       process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
@@ -231,7 +245,13 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: true,
-        appointment,
+        appointment: {
+          ...appointment,
+          clinic_domain: dualClinicSync.clinicDomain,
+          domain_patient_id: dualClinicSync.domainPatientId,
+        },
+        clinic_domain: dualClinicSync.clinicDomain,
+        domain_mrn: dualClinicSync.mrn,
         visit_number: visitNumber,
         is_package_session: isPackageSession,
         package_note: resolvedPackageNote,

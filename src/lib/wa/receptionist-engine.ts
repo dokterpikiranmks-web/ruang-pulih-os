@@ -28,6 +28,7 @@ import {
   type ServicePackageKey,
   type SessionFormat,
 } from '@/lib/utils/service-meta';
+import { syncAppointmentToDualClinic } from '@/lib/clinic/dual-clinic';
 import { buildPreVisitReminderInserts } from '@/lib/wa/reminders';
 
 export type ServiceRoute = 'TOTOK_SARAF' | 'HIPNOTERAPI' | 'AMBIGUOUS';
@@ -835,6 +836,18 @@ export async function executeAutoBooking(params: {
 
   const appointmentId = appt.id;
   const nowMs = Date.now();
+
+  // 3b. Dual-Clinic V3 Auto-Routing & Isolated Domain Patient Sync (fail-safe)
+  await syncAppointmentToDualClinic(admin, {
+    appointmentId,
+    legacyPatientId: patientId,
+    fullName: params.fullName,
+    waNumber: normalizedPhone,
+    serviceKey,
+    packageType: toDbPackageType(serviceKey),
+    notes: taggedNotes,
+    slotStart: params.slotStart,
+  });
   const formattedDateTime = formatWITADateTime(slotStartDate);
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com';
   const intakeUrl = `${baseUrl}/intake/${magicToken}`;

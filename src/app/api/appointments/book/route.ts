@@ -21,6 +21,7 @@ import {
 } from '@/lib/appointments/repeat-booking';
 import { buildPreVisitReminderInserts } from '@/lib/wa/reminders';
 import { deliverBookingTicketWithFallback } from '@/lib/wa/ticket-delivery';
+import { syncAppointmentToDualClinic } from '@/lib/clinic/dual-clinic';
 
 export const dynamic = 'force-dynamic';
 
@@ -296,6 +297,19 @@ export async function POST(request: Request) {
     const nowMs = Date.now();
     const formattedDateTime = formatWITADateTime(slotStartDate);
 
+    // 7b. Dual-Clinic V3 Auto-Routing & Isolated Domain Patient Sync (fail-safe if migration 008 not yet applied)
+    const dualClinicSync = await syncAppointmentToDualClinic(admin, {
+      appointmentId,
+      legacyPatientId: patientId,
+      fullName: payload.full_name,
+      waNumber: normalizedPhone,
+      age: payload.age,
+      serviceKey: resolvedServiceKey,
+      packageType: dbPackageType,
+      notes: encodedNotes,
+      slotStart: payload.slot_start,
+    });
+
     // 8. Enqueue H-1 / H-2h reminders and send sync BOOKING ticket via Fonnte Free-safe delivery
     const gmapsUrl =
       process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
@@ -355,6 +369,9 @@ export async function POST(request: Request) {
           service_key: resolvedServiceKey,
           service_label: serviceDef.label,
           service_category: serviceDef.category,
+          clinic_domain: dualClinicSync.clinicDomain,
+          domain_patient_id: dualClinicSync.domainPatientId,
+          domain_mrn: dualClinicSync.mrn,
           session_format: resolvedFormat,
           price_idr: isPackageSession ? 0 : serviceDef.priceIdr,
           is_package_session: isPackageSession,

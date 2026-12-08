@@ -27,11 +27,16 @@ import {
   RefreshCw,
   Send,
   CalendarPlus,
+  Activity,
+  Brain,
+  CalendarDays,
+  Database,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
-import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
+import { formatWITADateTime, formatWITATime, getWITAParts } from '@/lib/utils/timezone';
 import { getTrafficSourceBadge } from '@/lib/utils/utm';
 import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
+import { resolveClinicDomain, type ClinicDomain } from '@/lib/clinic/dual-clinic';
 import {
   computeAppointmentVisitSequenceMap,
   extractCleanComplaint,
@@ -48,6 +53,7 @@ import QuickFollowUpBookingModal, {
   type PreselectedRepeatPatient,
 } from '@/components/admin/QuickFollowUpBookingModal';
 import WaBotControlPanel from '@/components/admin/WaBotControlPanel';
+import ClinicPatientDirectory from '@/components/admin/ClinicPatientDirectory';
 
 interface AppointmentRecord {
   id: string;
@@ -136,15 +142,13 @@ export default function AdminDashboardPage() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
-  const [activeTab, setActiveTab] = useState<'APPOINTMENTS' | 'WA_BOT'>('APPOINTMENTS');
+  const [activeWorkspace, setActiveWorkspace] = useState<'totok_saraf' | 'hipnoterapi' | 'all_today'>('totok_saraf');
+  const [lastClinicDomain, setLastClinicDomain] = useState<ClinicDomain>('totok_saraf');
+  const [activeTab, setActiveTab] = useState<'APPOINTMENTS' | 'DIRECTORY' | 'WA_BOT'>('APPOINTMENTS');
+  const [v3MigrationRequired, setV3MigrationRequired] = useState(false);
 
-  // Stats
-  const [stats, setStats] = useState({
-    todayCount: 0,
-    completedMonth: 0,
-    revenueIdr: 0,
-    aiCostIdr: 0,
-  });
+  // Global AI cost state (KPIs for appointments are computed dynamically per activeWorkspace)
+  const [aiCostIdr, setAiCostIdr] = useState(0);
 
   const [activeModalAppt, setActiveModalAppt] = useState<AppointmentRecord | null>(null);
   const [modalAmountPaid, setModalAmountPaid] = useState<number>(150000);
@@ -195,24 +199,6 @@ export default function AdminDashboardPage() {
       const list = (apptData || []) as any[];
       setAppointments(list);
 
-      // Compute stats
-      const now = new Date();
-      const todayIsoPrefix = now.toISOString().split('T')[0];
-
-      let todayCount = 0;
-      let completedMonth = 0;
-      let revenueIdr = 0;
-
-      list.forEach((item) => {
-        if (item.slot_start?.startsWith(todayIsoPrefix)) {
-          todayCount++;
-        }
-        if (item.status === 'COMPLETED') {
-          completedMonth++;
-          revenueIdr += item.amount_paid_idr || 0;
-        }
-      });
-
       // 2. Fetch AI usage logs sum
       const { data: aiLogs } = await supabase
         .from('ai_usage_logs')
@@ -224,12 +210,17 @@ export default function AdminDashboardPage() {
         totalAiCost += Number(log.cost_idr) || 0;
       });
 
-      setStats({
-        todayCount,
-        completedMonth,
-        revenueIdr,
-        aiCostIdr: Math.round(totalAiCost * 100) / 100,
-      });
+      setAiCostIdr(Math.round(totalAiCost * 100) / 100);
+
+      // 2b. Silently check V3 dual-clinic migration status (non-blocking, zero 500 error)
+      fetch('/api/admin/clinic/patients?domain=totok_saraf', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((d) => {
+          if (d && typeof d.migration_required === 'boolean') {
+            setV3MigrationRequired(d.migration_required);
+          }
+        })
+        .catch(() => {});
 
       // 3. Fetch adaptation alerts (Agent 7)
       const { data: alertData } = await supabase
@@ -424,18 +415,120 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Filtered list
+  // Filtered list & Dual-Clinic Workspace Scoping
   const isEffectiveCancelled = (a: AppointmentRecord) =>
     a.status === 'CANCELLED' ||
     (a.status === 'RESCHEDULED' && Boolean(a.notes?.includes('[DIBATALKAN]')));
 
+  const getAppointmentDomain = (a: AppointmentRecord): ClinicDomain =>
+    resolveClinicDomain({
+      packageType: a.package_type,
+      notes: a.notes,
+      slotStart: a.slot_start,
+    });
+
+  const todayWitaParts = getWITAParts(new Date());
+  const isSameWitaToday = (iso: string) => {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return false;
+    const parts = getWITAParts(d);
+    return (
+      parts.year === todayWitaParts.year &&
+      parts.month === todayWitaParts.month &&
+      parts.day === todayWitaParts.day
+    );
+  };
+
+  const tsAppointments = appointments.filter((a) => getAppointmentDomain(a) === 'totok_saraf');
+  const hpAppointments = appointments.filter((a) => getAppointmentDomain(a) === 'hipnoterapi');
+  const allTodayAppointments = appointments
+    .filter((a) => isSameWitaToday(a.slot_start))
+    .sort((a, b) => new Date(a.slot_start).getTime() - new Date(b.slot_start).getTime());
+
+  // Detect any cross-service time overlap on today's combined practitioner calendar
+  const activeTodayForOverlap = allTodayAppointments.filter(
+    (a) => !isEffectiveCancelled(a) && a.status !== 'NO_SHOW'
+  );
+  const overlappingTodayIds = new Set<string>();
+  for (let i = 0; i < activeTodayForOverlap.length; i++) {
+    const a = activeTodayForOverlap[i];
+    const startA = new Date(a.slot_start).getTime();
+    const endA = a.slot_end ? new Date(a.slot_end).getTime() : startA + 60 * 60 * 1000;
+    for (let j = i + 1; j < activeTodayForOverlap.length; j++) {
+      const b = activeTodayForOverlap[j];
+      const startB = new Date(b.slot_start).getTime();
+      const endB = b.slot_end ? new Date(b.slot_end).getTime() : startB + 60 * 60 * 1000;
+      if (startA < endB && endA > startB) {
+        overlappingTodayIds.add(a.id);
+        overlappingTodayIds.add(b.id);
+      }
+    }
+  }
+
+  const workspaceAppointments =
+    activeWorkspace === 'totok_saraf'
+      ? tsAppointments
+      : activeWorkspace === 'hipnoterapi'
+      ? hpAppointments
+      : allTodayAppointments;
+
+  const activeDirectoryDomain: ClinicDomain =
+    activeWorkspace === 'hipnoterapi'
+      ? 'hipnoterapi'
+      : activeWorkspace === 'totok_saraf'
+      ? 'totok_saraf'
+      : lastClinicDomain;
+
+  const handleSelectWorkspace = (next: 'totok_saraf' | 'hipnoterapi' | 'all_today') => {
+    setActiveWorkspace(next);
+    if (next === 'totok_saraf' || next === 'hipnoterapi') {
+      setLastClinicDomain(next);
+    } else if (activeTab === 'DIRECTORY') {
+      setActiveTab('APPOINTMENTS');
+    }
+  };
+
+  // Domain-scoped KPI stats
+  const workspaceStats = (() => {
+    let todayCount = 0;
+    let completedCount = 0;
+    let revenueIdr = 0;
+
+    workspaceAppointments.forEach((item) => {
+      if (isSameWitaToday(item.slot_start) && !isEffectiveCancelled(item)) {
+        todayCount++;
+      }
+      if (item.status === 'COMPLETED') {
+        completedCount++;
+        revenueIdr += item.amount_paid_idr || 0;
+      }
+    });
+
+    return {
+      todayCount,
+      completedCount,
+      revenueIdr,
+      aiCostIdr,
+    };
+  })();
+
+  const tsTodayCount = tsAppointments.filter(
+    (a) => isSameWitaToday(a.slot_start) && !isEffectiveCancelled(a)
+  ).length;
+  const hpTodayCount = hpAppointments.filter(
+    (a) => isSameWitaToday(a.slot_start) && !isEffectiveCancelled(a)
+  ).length;
+
   const visitSequenceMap = computeAppointmentVisitSequenceMap(appointments);
 
-  const filteredAppointments = appointments.filter((a) => {
+  const filteredAppointments = workspaceAppointments.filter((a) => {
     if (filterStatus === 'ALL') return true;
     if (filterStatus === 'CANCELLED') return isEffectiveCancelled(a);
     return a.status === filterStatus;
   });
+
+  const isHipnoWorkspace = activeWorkspace === 'hipnoterapi';
+  const isAllTodayWorkspace = activeWorkspace === 'all_today';
 
   return (
     <div className="min-h-screen bg-klinik-bg text-klinik-text">
@@ -443,7 +536,11 @@ export default function AdminDashboardPage() {
       <header className="sticky top-0 z-40 border-b border-klinik-border bg-white/95 px-6 py-4 backdrop-blur-xs">
         <div className="mx-auto flex max-w-7xl items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-klinik-primary text-white font-serif font-black shadow-xs">
+            <div
+              className={`flex h-10 w-10 items-center justify-center rounded-xl text-white font-serif font-black shadow-xs transition-colors ${
+                isHipnoWorkspace ? 'bg-indigo-700' : 'bg-klinik-primary'
+              }`}
+            >
               RP
             </div>
             <div>
@@ -451,7 +548,7 @@ export default function AdminDashboardPage() {
                 Ruang Pulih Makassar
               </h1>
               <p className="text-[11px] text-klinik-muted">
-                Dashboard Praktisi • Clinical AI & Retention Engine (WITA)
+                Ahmad Jawahir Zain, CHt • Dual-Clinic OS V3 (WITA)
               </p>
             </div>
           </div>
@@ -481,19 +578,211 @@ export default function AdminDashboardPage() {
 
       {/* Main Container */}
       <div className="mx-auto max-w-7xl px-6 py-6 space-y-6">
-        {/* Navigation Tabs */}
-        <div className="flex border-b border-gray-200">
+        {/* Dual-Clinic Workspace Switcher (Emerald Totok Saraf vs Indigo Hipnoterapi + Semua Hari Ini) */}
+        <div className="rounded-2xl border border-klinik-border bg-white p-3 shadow-xs">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+            {/* Tab 1: Klinik Totok Saraf (Emerald) */}
+            <button
+              type="button"
+              onClick={() => handleSelectWorkspace('totok_saraf')}
+              className={`md:col-span-5 flex items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left transition ${
+                activeWorkspace === 'totok_saraf'
+                  ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                  : 'border-emerald-100 bg-emerald-50/40 text-emerald-950 hover:border-emerald-300 hover:bg-emerald-50'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    activeWorkspace === 'totok_saraf'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  <Activity className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-sm font-extrabold">Klinik Totok Saraf</span>
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                        activeWorkspace === 'totok_saraf'
+                          ? 'bg-emerald-800/70 text-emerald-50'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      RM-TS
+                    </span>
+                  </div>
+                  <p
+                    className={`text-[11px] truncate ${
+                      activeWorkspace === 'totok_saraf' ? 'text-emerald-100' : 'text-emerald-800/75'
+                    }`}
+                  >
+                    Terapi Somatik, Saraf & Metabolik • {tsAppointments.length} jadwal
+                  </p>
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-lg font-black leading-none">{tsTodayCount}</div>
+                <div
+                  className={`text-[10px] font-semibold mt-0.5 ${
+                    activeWorkspace === 'totok_saraf' ? 'text-emerald-100' : 'text-emerald-700'
+                  }`}
+                >
+                  Hari Ini
+                </div>
+              </div>
+            </button>
+
+            {/* Tab 2: Klinik Hipnoterapi (Indigo / Deep Violet) */}
+            <button
+              type="button"
+              onClick={() => handleSelectWorkspace('hipnoterapi')}
+              className={`md:col-span-5 flex items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left transition ${
+                activeWorkspace === 'hipnoterapi'
+                  ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
+                  : 'border-indigo-100 bg-indigo-50/40 text-indigo-950 hover:border-indigo-300 hover:bg-indigo-50'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    activeWorkspace === 'hipnoterapi'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-indigo-100 text-indigo-700'
+                  }`}
+                >
+                  <Brain className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-sm font-extrabold">Klinik Hipnoterapi</span>
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                        activeWorkspace === 'hipnoterapi'
+                          ? 'bg-indigo-800/70 text-indigo-50'
+                          : 'bg-indigo-100 text-indigo-800'
+                      }`}
+                    >
+                      RM-HP
+                    </span>
+                  </div>
+                  <p
+                    className={`text-[11px] truncate ${
+                      activeWorkspace === 'hipnoterapi' ? 'text-indigo-100' : 'text-indigo-800/75'
+                    }`}
+                  >
+                    Hipnoterapi Klinis & Konseling (Terisolasi) • {hpAppointments.length} jadwal
+                  </p>
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="text-lg font-black leading-none">{hpTodayCount}</div>
+                <div
+                  className={`text-[10px] font-semibold mt-0.5 ${
+                    activeWorkspace === 'hipnoterapi' ? 'text-indigo-100' : 'text-indigo-700'
+                  }`}
+                >
+                  Hari Ini
+                </div>
+              </div>
+            </button>
+
+            {/* Compact Option: Semua Hari Ini (Cross-service collision check) */}
+            <button
+              type="button"
+              onClick={() => handleSelectWorkspace('all_today')}
+              className={`md:col-span-2 flex md:flex-col items-center justify-between md:justify-center gap-1.5 rounded-xl border-2 px-3 py-2.5 text-center transition ${
+                activeWorkspace === 'all_today'
+                  ? 'border-slate-800 bg-slate-800 text-white shadow-sm'
+                  : 'border-gray-200 bg-gray-50 text-gray-800 hover:border-gray-300 hover:bg-gray-100'
+              }`}
+              title="Kalender praktisi gabungan hari ini untuk cek jam bentrok lintas layanan"
+            >
+              <div className="flex items-center gap-1.5">
+                <CalendarDays className="h-4 w-4" />
+                <span className="text-xs font-extrabold">Semua Hari Ini</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    activeWorkspace === 'all_today'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-white border border-gray-200 text-gray-700'
+                  }`}
+                >
+                  {tsTodayCount + hpTodayCount} Sesi
+                </span>
+                {overlappingTodayIds.size > 0 && (
+                  <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                    Bentrok!
+                  </span>
+                )}
+              </div>
+            </button>
+          </div>
+        </div>
+
+        {/* V3 SQL Migration Advisory Banner (only shown if 008_dual_clinic_v3.sql hasn't been executed yet) */}
+        {v3MigrationRequired && activeTab !== 'DIRECTORY' && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-950">
+            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              <strong>Info Upgrade V3:</strong> Jalankan migrasi SQL{' '}
+              <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono font-bold">
+                008_dual_clinic_v3.sql
+              </code>{' '}
+              di Supabase SQL Editor untuk mengaktifkan penyimpanan tabel terpisah V3 (
+              <code className="font-mono">ts_patients</code> /{' '}
+              <code className="font-mono">hp_patients</code>) dan rujukan lintas klinik. Seluruh
+              layanan eksisting tetap berjalan normal.
+            </p>
+          </div>
+        )}
+
+        {/* Navigation Sub-Tabs */}
+        <div className="flex flex-wrap border-b border-gray-200">
           <button
             type="button"
             onClick={() => setActiveTab('APPOINTMENTS')}
             className={`flex items-center gap-2 border-b-2 px-5 py-3 text-xs sm:text-sm font-bold transition ${
               activeTab === 'APPOINTMENTS'
-                ? 'border-klinik-primary text-klinik-primary'
+                ? isHipnoWorkspace
+                  ? 'border-indigo-600 text-indigo-700'
+                  : 'border-klinik-primary text-klinik-primary'
                 : 'border-transparent text-gray-500 hover:text-gray-700'
             }`}
           >
             <Calendar className="h-4 w-4" />
-            <span>Jadwal & Pasien Klinik</span>
+            <span>
+              {isAllTodayWorkspace
+                ? 'Kalender Hari Ini (Gabungan)'
+                : isHipnoWorkspace
+                ? 'Jadwal Hipnoterapi'
+                : 'Jadwal Totok Saraf'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('DIRECTORY')}
+            className={`flex items-center gap-2 border-b-2 px-5 py-3 text-xs sm:text-sm font-bold transition ${
+              activeTab === 'DIRECTORY'
+                ? activeDirectoryDomain === 'hipnoterapi'
+                  ? 'border-indigo-600 text-indigo-700'
+                  : 'border-emerald-700 text-emerald-800'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <Database
+              className={`h-4 w-4 ${
+                activeDirectoryDomain === 'hipnoterapi' ? 'text-indigo-600' : 'text-emerald-600'
+              }`}
+            />
+            <span>
+              Database Pasien ({activeDirectoryDomain === 'hipnoterapi' ? 'RM-HP' : 'RM-TS'})
+            </span>
           </button>
 
           <button
@@ -512,37 +801,104 @@ export default function AdminDashboardPage() {
 
         {activeTab === 'WA_BOT' ? (
           <WaBotControlPanel />
+        ) : activeTab === 'DIRECTORY' ? (
+          <ClinicPatientDirectory
+            domain={activeDirectoryDomain}
+            onScheduleFollowUp={(pt) => setFollowUpPatient(pt)}
+            onSwitchWorkspace={(targetDom) => {
+              handleSelectWorkspace(targetDom);
+              setActiveTab('DIRECTORY');
+            }}
+            onMigrationStatusChange={(req) => setV3MigrationRequired(req)}
+          />
         ) : (
           <div className="space-y-8">
-            {/* Metric Cards */}
+            {/* Overlap Warning Banner on "Semua Hari Ini" view */}
+            {isAllTodayWorkspace && overlappingTodayIds.size > 0 && (
+              <div className="rounded-2xl border border-red-300 bg-red-50 p-4 flex items-start gap-3 text-xs text-red-950">
+                <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold">
+                    Peringatan Bentrok Jadwal Lintas Layanan Hari Ini!
+                  </div>
+                  <p className="mt-0.5 text-red-800">
+                    Terdeteksi {overlappingTodayIds.size} sesi aktif yang jam pelaksanaannya saling
+                    tumpang tindih pada kalender praktisi hari ini. Silakan geser salah satu jadwal
+                    melalui tombol <strong>Edit</strong>.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Metric Cards (Scoped strictly to active Workspace) */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs">
+          <div
+            className={`rounded-2xl border bg-white p-5 shadow-xs ${
+              isHipnoWorkspace ? 'border-indigo-200' : 'border-klinik-border'
+            }`}
+          >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-gray-500">Jadwal Hari Ini</span>
-              <Calendar className="h-4 w-4 text-klinik-gold" />
+              <span className="text-xs font-bold text-gray-500">
+                Jadwal Hari Ini ({isAllTodayWorkspace ? 'Gabungan' : isHipnoWorkspace ? 'Hipnoterapi' : 'Totok Saraf'})
+              </span>
+              <Calendar
+                className={`h-4 w-4 ${isHipnoWorkspace ? 'text-indigo-600' : 'text-klinik-gold'}`}
+              />
             </div>
-            <div className="mt-2 text-2xl font-black text-klinik-primary">{stats.todayCount}</div>
-            <div className="mt-1 text-[11px] text-gray-400">Pasien terdaftar hari ini</div>
+            <div
+              className={`mt-2 text-2xl font-black ${
+                isHipnoWorkspace ? 'text-indigo-700' : 'text-klinik-primary'
+              }`}
+            >
+              {workspaceStats.todayCount}
+            </div>
+            <div className="mt-1 text-[11px] text-gray-400">Pasien aktif hari ini (WITA)</div>
           </div>
 
-          <div className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs">
+          <div
+            className={`rounded-2xl border bg-white p-5 shadow-xs ${
+              isHipnoWorkspace ? 'border-indigo-200' : 'border-klinik-border'
+            }`}
+          >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-gray-500">Pasien Hadir</span>
-              <Users className="h-4 w-4 text-emerald-600" />
+              <span className="text-xs font-bold text-gray-500">
+                Pasien Hadir ({isAllTodayWorkspace ? 'Hari Ini' : isHipnoWorkspace ? 'Hipnoterapi' : 'Totok Saraf'})
+              </span>
+              <Users
+                className={`h-4 w-4 ${isHipnoWorkspace ? 'text-indigo-600' : 'text-emerald-600'}`}
+              />
             </div>
-            <div className="mt-2 text-2xl font-black text-emerald-700">{stats.completedMonth}</div>
+            <div
+              className={`mt-2 text-2xl font-black ${
+                isHipnoWorkspace ? 'text-indigo-700' : 'text-emerald-700'
+              }`}
+            >
+              {workspaceStats.completedCount}
+            </div>
             <div className="mt-1 text-[11px] text-gray-400">Total sesi selesai (COMPLETED)</div>
           </div>
 
-          <div className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs">
+          <div
+            className={`rounded-2xl border bg-white p-5 shadow-xs ${
+              isHipnoWorkspace ? 'border-indigo-200' : 'border-klinik-border'
+            }`}
+          >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-gray-500">Omzet Masuk</span>
-              <DollarSign className="h-4 w-4 text-klinik-gold" />
+              <span className="text-xs font-bold text-gray-500">
+                Omzet ({isAllTodayWorkspace ? 'Hari Ini' : isHipnoWorkspace ? 'Hipnoterapi' : 'Totok Saraf'})
+              </span>
+              <DollarSign
+                className={`h-4 w-4 ${isHipnoWorkspace ? 'text-indigo-600' : 'text-klinik-gold'}`}
+              />
             </div>
-            <div className="mt-2 text-xl font-black text-klinik-primary">
-              Rp {stats.revenueIdr.toLocaleString('id-ID')}
+            <div
+              className={`mt-2 text-xl font-black ${
+                isHipnoWorkspace ? 'text-indigo-700' : 'text-klinik-primary'
+              }`}
+            >
+              Rp {workspaceStats.revenueIdr.toLocaleString('id-ID')}
             </div>
-            <div className="mt-1 text-[11px] text-gray-400">Total penerimaan kas aktual</div>
+            <div className="mt-1 text-[11px] text-gray-400">Penerimaan kas aktual domain aktif</div>
           </div>
 
           <div className="rounded-2xl border border-klinik-border bg-white p-5 shadow-xs">
@@ -551,7 +907,7 @@ export default function AdminDashboardPage() {
               <Cpu className="h-4 w-4 text-purple-600" />
             </div>
             <div className="mt-2 text-xl font-black text-purple-700">
-              Rp {stats.aiCostIdr.toLocaleString('id-ID')}
+              Rp {workspaceStats.aiCostIdr.toLocaleString('id-ID')}
             </div>
             <div className="mt-1 text-[11px] text-gray-400">Pelacak biaya Gemini real-time</div>
           </div>
@@ -656,14 +1012,30 @@ export default function AdminDashboardPage() {
         </div>
 
         {/* Appointments Queue Table */}
-        <div className="rounded-2xl border border-klinik-border bg-white p-6 shadow-xs space-y-4">
+        <div
+          className={`rounded-2xl border bg-white p-6 shadow-xs space-y-4 ${
+            isHipnoWorkspace ? 'border-indigo-200' : 'border-klinik-border'
+          }`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-klinik-primary">
-                Antrean Pasien & Jadwal Kedatangan
+              <h2
+                className={`text-base font-bold ${
+                  isHipnoWorkspace ? 'text-indigo-900' : 'text-klinik-primary'
+                }`}
+              >
+                {isAllTodayWorkspace
+                  ? 'Kalender Hari Ini — Gabungan Lintas Layanan (Cek Bentrok WITA)'
+                  : isHipnoWorkspace
+                  ? 'Antrean Klien & Jadwal Klinik Hipnoterapi'
+                  : 'Antrean Pasien & Jadwal Klinik Totok Saraf'}
               </h2>
               <p className="text-xs text-klinik-muted">
-                Pilih pasien untuk input data fisik (Lapisan 3) atau jalankan Dewan Pakar AI.
+                {isAllTodayWorkspace
+                  ? 'Menampilkan seluruh jadwal aktif hari ini dari Totok Saraf & Hipnoterapi secara berurutan.'
+                  : isHipnoWorkspace
+                  ? 'Antrean terisolasi khusus layanan Hipnoterapi Klinis & Konseling.'
+                  : 'Pilih pasien untuk input data fisik (Lapisan 3) atau jalankan Dewan Pakar AI.'}
               </p>
             </div>
 
@@ -765,8 +1137,15 @@ export default function AdminDashboardPage() {
                     const cleanComplaint = extractCleanComplaint({ appointmentNotes: appt.notes });
                     const patientDetailHref = `/admin/patients/${appt.patient_id}`;
 
+                    const isOverlapping = isAllTodayWorkspace && overlappingTodayIds.has(appt.id);
+
                     return (
-                      <tr key={appt.id} className="hover:bg-gray-50/50 align-top">
+                      <tr
+                        key={appt.id}
+                        className={`align-top ${
+                          isOverlapping ? 'bg-red-50/70 hover:bg-red-50' : 'hover:bg-gray-50/50'
+                        }`}
+                      >
                         <td className="py-3 px-2.5 whitespace-nowrap">
                           <span className="font-bold text-klinik-primary font-mono">
                             {formatWITATime(appt.slot_start)}
@@ -777,6 +1156,11 @@ export default function AdminDashboardPage() {
                               month: 'short',
                             })}
                           </span>
+                          {isOverlapping && (
+                            <span className="inline-block mt-1 rounded bg-red-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                              ⚠ Bentrok Jam
+                            </span>
+                          )}
                         </td>
 
                         <td className="py-3 px-2.5 font-semibold text-gray-900 min-w-[160px] max-w-[215px]">

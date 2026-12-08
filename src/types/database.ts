@@ -32,6 +32,11 @@ export type WATriggerType =
 
 export type WAQueueStatus = 'PENDING' | 'SENT' | 'FAILED' | 'CANCELLED';
 
+export type ClinicDomain = 'totok_saraf' | 'hipnoterapi';
+export type ClinicEncounterStatus = 'DRAFT' | 'SIGNED_LOCKED';
+export type VakogDominant = 'VISUAL' | 'AUDITORI' | 'KINESTETIK' | 'CAMPURAN';
+export type HypnoValuePreference = 'ISLAMI_DOA' | 'NETRAL_UNIVERSAL';
+
 export interface Database {
   public: {
     Tables: {
@@ -135,6 +140,8 @@ export interface Database {
           utm_campaign: string | null;
           utm_content: string | null;
           fbclid: string | null;
+          clinic_domain?: ClinicDomain | null;
+          domain_patient_id?: string | null;
           created_at: string;
         };
         Insert: {
@@ -152,6 +159,8 @@ export interface Database {
           utm_campaign?: string | null;
           utm_content?: string | null;
           fbclid?: string | null;
+          clinic_domain?: ClinicDomain | null;
+          domain_patient_id?: string | null;
           created_at?: string;
         };
         Update: {
@@ -169,6 +178,8 @@ export interface Database {
           utm_campaign?: string | null;
           utm_content?: string | null;
           fbclid?: string | null;
+          clinic_domain?: ClinicDomain | null;
+          domain_patient_id?: string | null;
           created_at?: string;
         };
         Relationships: [];
@@ -587,12 +598,288 @@ export interface Database {
         };
         Relationships: [];
       };
+      clinic_mrn_sequences: {
+        Row: {
+          domain: ClinicDomain;
+          year: number;
+          last_number: number;
+          updated_at: string;
+        };
+        Insert: {
+          domain: ClinicDomain;
+          year: number;
+          last_number?: number;
+          updated_at?: string;
+        };
+        Update: {
+          domain?: ClinicDomain;
+          year?: number;
+          last_number?: number;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      ts_patients: {
+        Row: {
+          id: string;
+          mrn: string;
+          legacy_patient_id: string | null;
+          full_name: string;
+          wa_number: string;
+          age: number | null;
+          gender: string | null;
+          occupation_posture: string | null;
+          allergies_json: Json;
+          medical_history_json: Json;
+          active_medications_json: Json;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          mrn: string;
+          legacy_patient_id?: string | null;
+          full_name: string;
+          wa_number: string;
+          age?: number | null;
+          gender?: string | null;
+          occupation_posture?: string | null;
+          allergies_json?: Json;
+          medical_history_json?: Json;
+          active_medications_json?: Json;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          mrn?: string;
+          legacy_patient_id?: string | null;
+          full_name?: string;
+          wa_number?: string;
+          age?: number | null;
+          gender?: string | null;
+          occupation_posture?: string | null;
+          allergies_json?: Json;
+          medical_history_json?: Json;
+          active_medications_json?: Json;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      ts_encounters: {
+        Row: {
+          id: string;
+          ts_patient_id: string;
+          appointment_id: string | null;
+          visit_number: number;
+          encounter_date: string;
+          status: ClinicEncounterStatus;
+          subjective_json: Json;
+          objective_json: Json;
+          safety_screening_json: Json;
+          lifestyle_json: Json;
+          ai_reasoning_json: Json;
+          ai_protocol_json: Json;
+          practitioner_execution_notes: string | null;
+          post_session_vas: number | null;
+          signed_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          ts_patient_id: string;
+          appointment_id?: string | null;
+          visit_number?: number;
+          encounter_date?: string;
+          status?: ClinicEncounterStatus;
+          subjective_json?: Json;
+          objective_json?: Json;
+          safety_screening_json?: Json;
+          lifestyle_json?: Json;
+          ai_reasoning_json?: Json;
+          ai_protocol_json?: Json;
+          practitioner_execution_notes?: string | null;
+          post_session_vas?: number | null;
+          signed_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          ts_patient_id?: string;
+          appointment_id?: string | null;
+          visit_number?: number;
+          encounter_date?: string;
+          status?: ClinicEncounterStatus;
+          subjective_json?: Json;
+          objective_json?: Json;
+          safety_screening_json?: Json;
+          lifestyle_json?: Json;
+          ai_reasoning_json?: Json;
+          ai_protocol_json?: Json;
+          practitioner_execution_notes?: string | null;
+          post_session_vas?: number | null;
+          signed_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      hp_patients: {
+        Row: {
+          id: string;
+          mrn: string;
+          legacy_patient_id: string | null;
+          full_name: string;
+          wa_number: string;
+          age: number | null;
+          gender: string | null;
+          life_role_occupation: string | null;
+          vakog_dominant: VakogDominant | null;
+          safe_place_description: string | null;
+          value_preference: HypnoValuePreference | null;
+          psychiatric_meds_notes: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          mrn: string;
+          legacy_patient_id?: string | null;
+          full_name: string;
+          wa_number: string;
+          age?: number | null;
+          gender?: string | null;
+          life_role_occupation?: string | null;
+          vakog_dominant?: VakogDominant | null;
+          safe_place_description?: string | null;
+          value_preference?: HypnoValuePreference | null;
+          psychiatric_meds_notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          mrn?: string;
+          legacy_patient_id?: string | null;
+          full_name?: string;
+          wa_number?: string;
+          age?: number | null;
+          gender?: string | null;
+          life_role_occupation?: string | null;
+          vakog_dominant?: VakogDominant | null;
+          safe_place_description?: string | null;
+          value_preference?: HypnoValuePreference | null;
+          psychiatric_meds_notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      hp_encounters: {
+        Row: {
+          id: string;
+          hp_patient_id: string;
+          appointment_id: string | null;
+          visit_number: number;
+          encounter_date: string;
+          status: ClinicEncounterStatus;
+          client_intake_json: Json;
+          mind_profile_json: Json;
+          safety_screening_json: Json;
+          ai_formulation_json: Json;
+          ai_script_protocol_json: Json;
+          session_response_notes: string | null;
+          suds_post: number | null;
+          anchor_cue_established: string | null;
+          signed_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          hp_patient_id: string;
+          appointment_id?: string | null;
+          visit_number?: number;
+          encounter_date?: string;
+          status?: ClinicEncounterStatus;
+          client_intake_json?: Json;
+          mind_profile_json?: Json;
+          safety_screening_json?: Json;
+          ai_formulation_json?: Json;
+          ai_script_protocol_json?: Json;
+          session_response_notes?: string | null;
+          suds_post?: number | null;
+          anchor_cue_established?: string | null;
+          signed_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          hp_patient_id?: string;
+          appointment_id?: string | null;
+          visit_number?: number;
+          encounter_date?: string;
+          status?: ClinicEncounterStatus;
+          client_intake_json?: Json;
+          mind_profile_json?: Json;
+          safety_screening_json?: Json;
+          ai_formulation_json?: Json;
+          ai_script_protocol_json?: Json;
+          session_response_notes?: string | null;
+          suds_post?: number | null;
+          anchor_cue_established?: string | null;
+          signed_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      clinic_cross_referrals: {
+        Row: {
+          id: string;
+          from_domain: ClinicDomain;
+          from_patient_id: string;
+          to_domain: ClinicDomain;
+          to_patient_id: string;
+          referral_reason: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          from_domain: ClinicDomain;
+          from_patient_id: string;
+          to_domain: ClinicDomain;
+          to_patient_id: string;
+          referral_reason?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          from_domain?: ClinicDomain;
+          from_patient_id?: string;
+          to_domain?: ClinicDomain;
+          to_patient_id?: string;
+          referral_reason?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      generate_clinic_mrn: {
+        Args: {
+          p_domain: string;
+          p_year?: number;
+        };
+        Returns: string;
+      };
     };
     Enums: {
       package_type: PackageType;
