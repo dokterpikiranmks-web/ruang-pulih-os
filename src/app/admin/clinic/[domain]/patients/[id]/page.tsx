@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback, use } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
   Activity,
@@ -31,6 +30,8 @@ import HypnoAssessmentStepper, {
   type HypnoStepperPayload,
 } from '@/components/admin/clinic/HypnoAssessmentStepper';
 import LongitudinalProgressChart from '@/components/admin/clinic/LongitudinalProgressChart';
+import TotokProtocolViewer from '@/components/admin/clinic/TotokProtocolViewer';
+import HypnoProtocolViewer from '@/components/admin/clinic/HypnoProtocolViewer';
 import QuickFollowUpBookingModal, {
   type PreselectedRepeatPatient,
 } from '@/components/admin/QuickFollowUpBookingModal';
@@ -101,7 +102,6 @@ export default function DualClinicPatientEmrPage({
 }: {
   params: Promise<{ domain: string; id: string }>;
 }) {
-  const router = useRouter();
   const resolvedParams = use(params);
   const domain: ClinicDomain =
     resolvedParams.domain === 'hipnoterapi' || resolvedParams.domain === 'hp'
@@ -124,6 +124,10 @@ export default function DualClinicPatientEmrPage({
   const [isCreatingEncounter, setIsCreatingEncounter] = useState(false);
   const [isSavingEncounter, setIsSavingEncounter] = useState(false);
   const [isSigning, setIsSigning] = useState(false);
+
+  // Staged AI Pipeline 2-Stage state (inline error + per-stage retry)
+  const [aiRunningStage, setAiRunningStage] = useState<0 | 1 | 2>(0);
+  const [aiErrorState, setAiErrorState] = useState<{ stage: 1 | 2; message: string } | null>(null);
 
   // Post-session closing form state
   const [postScore, setPostScore] = useState<number>(3);
@@ -258,11 +262,11 @@ export default function DualClinicPatientEmrPage({
     }
   };
 
-  const handleSaveStepperDraft = async (
+  const saveStepperDraftAndReturnId = async (
     payload: TotokStepperPayload | HypnoStepperPayload,
     options?: { silent?: boolean }
-  ) => {
-    if (!patient) return;
+  ): Promise<string | null> => {
+    if (!patient) return null;
     setIsSavingEncounter(true);
     setErrorMsg(null);
     try {
@@ -280,10 +284,10 @@ export default function DualClinicPatientEmrPage({
         });
         const createData = await createRes.json();
         if (!createRes.ok) throw new Error(createData.error || 'Gagal menyimpan kunjungan baru.');
-        targetEncounterId = createData.encounter?.id;
+        targetEncounterId = createData.encounter?.id || null;
         await fetchPatientEmr(targetEncounterId);
         if (!options?.silent) showToast('Draft asesmen tersimpan & profil master disinkronkan.');
-        return;
+        return targetEncounterId;
       }
 
       const patchRes = await fetch(`/api/admin/clinic/encounters/${targetEncounterId}`, {
@@ -300,6 +304,7 @@ export default function DualClinicPatientEmrPage({
 
       await fetchPatientEmr(targetEncounterId);
       if (!options?.silent) showToast('Draft asesmen tersimpan & profil master disinkronkan.');
+      return targetEncounterId;
     } catch (err) {
       setErrorMsg((err as Error).message);
       throw err;
@@ -308,15 +313,101 @@ export default function DualClinicPatientEmrPage({
     }
   };
 
+  const handleSaveStepperDraft = async (
+    payload: TotokStepperPayload | HypnoStepperPayload,
+    options?: { silent?: boolean }
+  ): Promise<void> => {
+    await saveStepperDraftAndReturnId(payload, options);
+  };
+
+  const runStagedAiPipeline = async (
+    encounterId: string,
+    startFromStage: 1 | 2 = 1
+  ) => {
+    setAiErrorState(null);
+
+    try {
+      if (startFromStage === 1) {
+        setAiRunningStage(1);
+        const res1 = await fetch(`/api/admin/clinic/encounters/${encounterId}/ai-stage1`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ domain }),
+        });
+        const data1 = await res1.json();
+        if (!res1.ok || !data1.ok) {
+          setAiErrorState({
+            stage: 1,
+            message: data1.error || 'Gagal menjalankan Penalaran AI Tahap 1.',
+          });
+          setAiRunningStage(0);
+          return;
+        }
+
+        // Immediately surface Stage 1 reasoning/4P while Stage 2 runs
+        const stage1PayloadWithMeta = {
+          ...data1.data,
+          _meta: {
+            source: data1.source,
+            model: data1.model,
+            elapsed_ms: data1.elapsed_ms,
+          },
+        };
+        setEncounters((prev) =>
+          prev.map((enc) =>
+            enc.id === encounterId
+              ? isHipno
+                ? { ...enc, ai_formulation_json: stage1PayloadWithMeta }
+                : { ...enc, ai_reasoning_json: stage1PayloadWithMeta }
+              : enc
+          )
+        );
+      }
+
+      setAiRunningStage(2);
+      const res2 = await fetch(`/api/admin/clinic/encounters/${encounterId}/ai-stage2`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ domain }),
+      });
+      const data2 = await res2.json();
+      if (!res2.ok || !data2.ok) {
+        setAiErrorState({
+          stage: 2,
+          message: data2.error || 'Gagal menyusun Protokol & Peta Harta Karun Tahap 2.',
+        });
+        setAiRunningStage(0);
+        return;
+      }
+
+      await fetchPatientEmr(encounterId);
+      showToast(
+        isHipno
+          ? 'Formulasi 4P, Skrip Penuh CHt & Peta 21 Hari selesai disusun!'
+          : 'Kokpit Praktisi & Peta Harta Karun 21 Hari selesai disusun!'
+      );
+    } catch (err) {
+      setAiErrorState({
+        stage: startFromStage,
+        message: (err as Error).message || 'Koneksi ke server AI terputus.',
+      });
+    } finally {
+      setAiRunningStage(0);
+    }
+  };
+
   const handleSaveAndContinueToAi = async (
     payload: TotokStepperPayload | HypnoStepperPayload
   ) => {
-    await handleSaveStepperDraft(payload);
-    if (patient?.legacy_patient_id) {
-      router.push(`/admin/patients/${patient.legacy_patient_id}`);
-    } else {
-      showToast('Asesmen tersimpan. Staged AI Pipeline khusus domain akan aktif di Fase C.');
-    }
+    const savedId = await saveStepperDraftAndReturnId(payload, { silent: true });
+    if (!savedId) return;
+    setTimeout(() => {
+      document.getElementById('v3-staged-ai-section')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 80);
+    await runStagedAiPipeline(savedId, 1);
   };
 
   const handleSignAndLockEncounter = async () => {
@@ -746,6 +837,9 @@ export default function DualClinicPatientEmrPage({
                     const hasFlag = isHipno
                       ? Boolean(enc.safety_screening_json?.contraindicated)
                       : Boolean(enc.safety_screening_json?.has_red_flag);
+                    const hasSavedAi = isHipno
+                      ? Boolean(enc.ai_script_protocol_json?.practitioner_cockpit)
+                      : Boolean(enc.ai_protocol_json?.practitioner_cockpit);
 
                     return (
                       <div
@@ -787,6 +881,18 @@ export default function DualClinicPatientEmrPage({
                               <span className="inline-flex items-center gap-1 rounded-full bg-red-100 border border-red-300 px-2.5 py-0.5 text-[10px] font-extrabold text-red-800">
                                 <ShieldAlert className="h-3 w-3" />
                                 <span>{isHipno ? 'Kontraindikasi CHt' : 'Red Flag Medis'}</span>
+                              </span>
+                            )}
+                            {hasSavedAi && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                                  isHipno
+                                    ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                }`}
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                <span>{isHipno ? 'Skrip CHt & Peta 21H' : 'Protokol & Peta 21H'}</span>
                               </span>
                             )}
                           </div>
@@ -901,6 +1007,53 @@ export default function DualClinicPatientEmrPage({
                     onSaveDraft={handleSaveStepperDraft}
                     onSaveAndAnalyze={handleSaveAndContinueToAi}
                   />
+                )}
+
+                {/* Staged AI Pipeline 2-Stage Viewer (Kokpit Praktisi, Skrip CHt & Peta Harta Karun 21 Hari) */}
+                {activeEncounter && (
+                  <div id="v3-staged-ai-section" className="scroll-mt-24">
+                    {isHipno ? (
+                      <HypnoProtocolViewer
+                        stage1={
+                          activeEncounter.ai_formulation_json?.formulation_4p
+                            ? activeEncounter.ai_formulation_json
+                            : null
+                        }
+                        stage2={
+                          activeEncounter.ai_script_protocol_json?.practitioner_cockpit
+                            ? activeEncounter.ai_script_protocol_json
+                            : null
+                        }
+                        patientWa={patient.wa_number || ''}
+                        isLocked={isEncounterLocked}
+                        runningStage={aiRunningStage}
+                        errorState={aiErrorState}
+                        onRunFullPipeline={() => runStagedAiPipeline(activeEncounter.id, 1)}
+                        onRegenerateStage2={() => runStagedAiPipeline(activeEncounter.id, 2)}
+                        onRetryFailedStage={(st) => runStagedAiPipeline(activeEncounter.id, st)}
+                      />
+                    ) : (
+                      <TotokProtocolViewer
+                        stage1={
+                          activeEncounter.ai_reasoning_json?.primary_hypothesis
+                            ? activeEncounter.ai_reasoning_json
+                            : null
+                        }
+                        stage2={
+                          activeEncounter.ai_protocol_json?.practitioner_cockpit
+                            ? activeEncounter.ai_protocol_json
+                            : null
+                        }
+                        patientWa={patient.wa_number || ''}
+                        isLocked={isEncounterLocked}
+                        runningStage={aiRunningStage}
+                        errorState={aiErrorState}
+                        onRunFullPipeline={() => runStagedAiPipeline(activeEncounter.id, 1)}
+                        onRegenerateStage2={() => runStagedAiPipeline(activeEncounter.id, 2)}
+                        onRetryFailedStage={(st) => runStagedAiPipeline(activeEncounter.id, st)}
+                      />
+                    )}
+                  </div>
                 )}
 
                 {/* Post-Session Evaluation & Lock Card (DRAFT -> SIGNED_LOCKED) */}

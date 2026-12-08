@@ -57,17 +57,23 @@ Dokumen pelacakan eksekusi bertahap untuk transformasi Ruang Pulih OS V3 dengan 
 
 ---
 
-## FASE C — EMR Klinik Hipnoterapi Klinis & Full CHt Script Engine (`hp_*`)
+## FASE C — Staged AI Pipeline 2-Tahap, Otak CHt Skrip Penuh, Anti-Cliché Critic & Peta 21 Hari
 
-- [ ] **C.1 Halaman Rekam Medis Hipnoterapi (`/admin/clinic/hp/[id]`)**
-  - Profil permanen `hp_patients` (VAKOG dominan, Safe Place, preferensi nilai, obat psikiatri) + timeline `hp_encounters` terisolasi penuh.
-- [ ] **C.2 Form Kuesioner 4-Langkah Konseling CHt**
-  - Keluhan Verbatim & SUDS Pra-Sesi + 4P → Profil Pikiran (VAKOG & Safe Place) → Skrining 3 Kontraindikasi CHt → Catatan Respons, SUDS Pasca-Sesi & Anchor Cue.
-- [ ] **C.3 Staged AI Pipeline 2-Tahap Hipnoterapi**
-  - Stage 1: Formulasi 4P & Audit Risiko CHt (`ai_formulation_json`).
-  - Stage 2: Blueprint CHt + Skrip Penuh Siap Baca + Peta Harta Karun (`ai_script_protocol_json`).
-- [ ] **C.4 Mode Baca Skrip Praktisi & Penguncian (`SIGNED_LOCKED`)**
-  - Tampilan teleprompter/script-reader bebas distraksi saat sesi terapi berlangsung.
+- [x] **C.1 Knowledge Graph Klinis & Quality Critic (`src/lib/ai/v3/`)**
+  - `totok-knowledge.ts` (peta biomekanika & titik WHO/Travell-Simons, matriks obat aktif + herbal Nusantara eksak, pola makan realistis Makassar).
+  - `hypno-knowledge.ts` (formulasi 4P, pemetaan somatik-emosi, pustaka VAKOG, adaptasi `ISLAMI_DOA` vs `NETRAL_UNIVERSAL`, struktur 6-segmen skrip CHt).
+  - `quality-critic.ts` (sanitizer 0 kata terlarang/klaim absolut/URL WA + deteksi klise generik + Personalization Anchor Score 0–100).
+  - `staged-engine.ts` (hard budget 36.000 ms, dynamic Gemini model discovery, Hard Safety Brake `RUJUK_MEDIS` & `KONTRAINDIKASI_RUJUK`, serta Grounded Local Fallback).
+- [x] **C.2 Dua Endpoint Staged AI Vercel-Safe (`ai-stage1` & `ai-stage2`)**
+  - `POST /api/admin/clinic/encounters/[encounterId]/ai-stage1` (`runtime = 'nodejs'`, `maxDuration = 60`, proteksi `SIGNED_LOCKED`).
+  - `POST /api/admin/clinic/encounters/[encounterId]/ai-stage2` (`runtime = 'nodejs'`, `maxDuration = 60`, wajib Stage 1, menjalankan `quality-critic.ts`).
+- [x] **C.3 UI Kokpit Praktisi, Mode Baca Skrip CHt & Peta Harta Karun 21 Hari**
+  - `TotokProtocolViewer.tsx` (progres 2-tahap real-time, Kokpit Praktisi menit 0–60 + tes menit-55, Peta 21 Hari, Ringkasan WA bebas URL).
+  - `HypnoProtocolViewer.tsx` (Formulasi 4P, Mode Baca Skrip Penuh 6-segmen dengan sorotan `[jeda]` + toggle `A+`, Peta 21 Hari + Protokol 90 Detik, Ringkasan WA bebas URL).
+  - Integrasi berantai `Simpan & Lanjut ke Analisa/Blueprint AI` pada `/admin/clinic/[domain]/patients/[id]` tanpa `window.alert`.
+- [x] **C.4 Gerbang Build-Test-Pass & Deploy Fase C**
+  - Suite `scripts/test-v3-ai-pipeline.mjs` terdaftar di `npm run test:all`.
+  - Verifikasi `npx tsc --noEmit`, `npm run test:all`, dan `npm run build` 100% PASS, lalu commit & push ke `origin main`.
 
 ---
 
