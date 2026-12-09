@@ -21,8 +21,11 @@ import {
 import type { ClinicEncounterStatus, HypnoValuePreference, VakogDominant } from '@/types/database';
 
 export type MovementTestResult = 'Normal' | 'Terbatas' | 'Nyeri';
+export type ComplaintModeType = 'keluhan_baru' | 'lanjutan';
 
 export interface TotokSubjectiveData {
+  visit_chief_complaint?: string;
+  complaint_mode?: ComplaintModeType;
   locations: string[];
   side: 'Kiri' | 'Kanan' | 'Keduanya';
   sensations: string[];
@@ -63,6 +66,8 @@ export interface TotokLifestyleData {
 }
 
 export interface HypnoClientIntakeData {
+  visit_chief_complaint?: string;
+  complaint_mode?: ComplaintModeType;
   verbatim_complaint: string;
   categories: string[];
   suds_pre: number;
@@ -530,4 +535,119 @@ export async function getNextDomainVisitNumber(
 
   const highest = Array.isArray(rows) && rows[0] ? Number(rows[0].visit_number || 0) : 0;
   return highest + 1;
+}
+
+/**
+ * Backward-compatible complaint summary extractor for any encounter (new V3 revision OR legacy encounters).
+ */
+export function getEncounterComplaintSummary(
+  domain: ClinicDomain,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  encounter: Record<string, any> | null | undefined
+): string {
+  if (!encounter) return 'Asesmen kunjungan klinik';
+
+  if (domain === 'hipnoterapi') {
+    const intake = (encounter.client_intake_json || {}) as Record<string, unknown>;
+    const visitTitle =
+      typeof intake.visit_chief_complaint === 'string' && intake.visit_chief_complaint.trim()
+        ? intake.visit_chief_complaint.trim()
+        : null;
+    if (visitTitle) return visitTitle;
+
+    const verbatim =
+      typeof intake.verbatim_complaint === 'string' && intake.verbatim_complaint.trim()
+        ? intake.verbatim_complaint.trim()
+        : null;
+    if (verbatim) return verbatim.length > 95 ? `${verbatim.slice(0, 92)}...` : verbatim;
+
+    if (Array.isArray(intake.categories) && intake.categories.length > 0) {
+      return intake.categories.join(', ');
+    }
+    return 'Asesmen Hipnoterapi Klinis';
+  }
+
+  const subj = (encounter.subjective_json || {}) as Record<string, unknown>;
+  const visitTitle =
+    typeof subj.visit_chief_complaint === 'string' && subj.visit_chief_complaint.trim()
+      ? subj.visit_chief_complaint.trim()
+      : null;
+  if (visitTitle) return visitTitle;
+
+  const chief =
+    typeof subj.chief_complaint === 'string' && subj.chief_complaint.trim()
+      ? subj.chief_complaint.trim()
+      : null;
+  if (chief) return chief;
+
+  if (Array.isArray(subj.locations) && subj.locations.length > 0) {
+    const side = typeof subj.side === 'string' ? ` (${subj.side})` : '';
+    return `${subj.locations.join(', ')}${side}`;
+  }
+
+  return 'Asesmen Totok Saraf';
+}
+
+export function getEncounterComplaintMode(
+  domain: ClinicDomain,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  encounter: Record<string, any> | null | undefined
+): ComplaintModeType {
+  if (!encounter) return 'keluhan_baru';
+  const rawObj =
+    domain === 'hipnoterapi'
+      ? (encounter.client_intake_json || {})
+      : (encounter.subjective_json || {});
+  if (rawObj?.complaint_mode === 'lanjutan') return 'lanjutan';
+  if (rawObj?.complaint_mode === 'keluhan_baru') return 'keluhan_baru';
+  return Number(encounter.visit_number || 1) >= 2 ? 'lanjutan' : 'keluhan_baru';
+}
+
+export function getEncounterCompletionBadges(
+  domain: ClinicDomain,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  encounter: Record<string, any> | null | undefined
+): {
+  hasAssessment: boolean;
+  hasAiStage1: boolean;
+  hasAiStage2: boolean;
+  hasPostSession: boolean;
+} {
+  if (!encounter) {
+    return { hasAssessment: false, hasAiStage1: false, hasAiStage2: false, hasPostSession: false };
+  }
+
+  if (domain === 'hipnoterapi') {
+    const intake = encounter.client_intake_json || {};
+    const hasAssessment = Boolean(
+      intake.visit_chief_complaint ||
+        intake.verbatim_complaint ||
+        (Array.isArray(intake.categories) && intake.categories.length > 0) ||
+        typeof intake.suds_pre === 'number'
+    );
+    const hasAiStage1 = Boolean(encounter.ai_formulation_json?.formulation_4p);
+    const hasAiStage2 = Boolean(encounter.ai_script_protocol_json?.practitioner_cockpit);
+    const hasPostSession =
+      typeof encounter.suds_post === 'number' ||
+      Boolean(encounter.session_response_notes && String(encounter.session_response_notes).trim()) ||
+      Boolean(encounter.anchor_cue_established && String(encounter.anchor_cue_established).trim());
+    return { hasAssessment, hasAiStage1, hasAiStage2, hasPostSession };
+  }
+
+  const subj = encounter.subjective_json || {};
+  const hasAssessment = Boolean(
+    subj.visit_chief_complaint ||
+      subj.chief_complaint ||
+      (Array.isArray(subj.locations) && subj.locations.length > 0) ||
+      typeof subj.vas_score === 'number'
+  );
+  const hasAiStage1 = Boolean(encounter.ai_reasoning_json?.primary_hypothesis);
+  const hasAiStage2 = Boolean(encounter.ai_protocol_json?.practitioner_cockpit);
+  const hasPostSession =
+    typeof encounter.post_session_vas === 'number' ||
+    Boolean(
+      encounter.practitioner_execution_notes &&
+        String(encounter.practitioner_execution_notes).trim()
+    );
+  return { hasAssessment, hasAiStage1, hasAiStage2, hasPostSession };
 }

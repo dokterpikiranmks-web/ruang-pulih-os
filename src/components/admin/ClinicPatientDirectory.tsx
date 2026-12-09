@@ -287,7 +287,7 @@ export default function ClinicPatientDirectory({
                         </span>
                       </td>
 
-                      <td className="py-3 px-2.5 min-w-[175px]">
+                      <td className="py-3 px-2.5 min-w-[210px] max-w-[300px]">
                         <div className="font-bold text-gray-900">{pt.full_name}</div>
                         <div className="font-mono text-[11px] text-gray-500 mt-0.5">
                           {pt.wa_number}
@@ -295,6 +295,42 @@ export default function ClinicPatientDirectory({
                         {(pt.age || pt.gender) && (
                           <div className="text-[10px] text-gray-400 mt-0.5">
                             {[pt.age ? `${pt.age} thn` : null, pt.gender].filter(Boolean).join(' • ')}
+                          </div>
+                        )}
+                        {Array.isArray(pt.recent_visits) && pt.recent_visits.length > 0 && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1">
+                            {pt.recent_visits.slice(0, 3).map((visit) => {
+                              const shortDate = new Date(visit.encounter_date).toLocaleDateString(
+                                'id-ID',
+                                {
+                                  day: 'numeric',
+                                  month: 'short',
+                                  timeZone: 'Asia/Makassar',
+                                }
+                              );
+                              const shortComplaint =
+                                visit.complaint_summary.length > 26
+                                  ? `${visit.complaint_summary.slice(0, 26)}…`
+                                  : visit.complaint_summary;
+                              return (
+                                <Link
+                                  key={visit.encounter_id}
+                                  href={`/admin/clinic/${domain}/patients/${pt.id}?encounterId=${visit.encounter_id}`}
+                                  title={`Buka Kunjungan ke-${visit.visit_number} (${shortDate}): ${visit.complaint_summary}`}
+                                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                    isHipno
+                                      ? 'border-indigo-200 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100'
+                                      : 'border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  <span className="font-extrabold">{shortDate}:</span>
+                                  <span>{shortComplaint}</span>
+                                  {visit.has_ai_protocol && (
+                                    <span className="font-extrabold text-emerald-700">[AI ✓]</span>
+                                  )}
+                                </Link>
+                              );
+                            })}
                           </div>
                         )}
                       </td>

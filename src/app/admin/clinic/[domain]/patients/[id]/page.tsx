@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback, use } from 'react';
+import { useState, useEffect, useCallback, use, useRef, useMemo } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   Activity,
@@ -19,10 +20,28 @@ import {
   ShieldAlert,
   History,
   ClipboardList,
+  Printer,
+  Zap,
+  Calendar,
+  X,
+  Eye,
 } from 'lucide-react';
 import type { ClinicDomain } from '@/types/database';
-import type { LongitudinalProgressSummary } from '@/lib/clinic/encounters';
+import {
+  getEncounterComplaintMode,
+  getEncounterComplaintSummary,
+  getEncounterCompletionBadges,
+  type LongitudinalProgressSummary,
+} from '@/lib/clinic/encounters';
 import { formatWITADateTime } from '@/lib/utils/timezone';
+import { extractCleanComplaint } from '@/lib/appointments/repeat-booking';
+import {
+  getCurrentWitaDateAndTime,
+  isUrgentAppointmentNotes,
+  parseComplaintModeFromNotes,
+  resolveUrgentWitaTimestamp,
+  type VisitComplaintMode,
+} from '@/lib/appointments/urgent-override';
 import TotokAssessmentStepper, {
   type TotokStepperPayload,
 } from '@/components/admin/clinic/TotokAssessmentStepper';
@@ -40,6 +59,54 @@ import QuickFollowUpBookingModal, {
 type EncounterRow = Record<string, any>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DomainPatientRow = Record<string, any>;
+
+interface DomainAppointmentRow {
+  id: string;
+  slot_start: string;
+  slot_end: string;
+  package_type?: string | null;
+  status?: string | null;
+  notes?: string | null;
+}
+
+interface PendingAppointmentDraft {
+  appointmentId: string;
+  encounterDate: string;
+  complaint: string;
+  complaintMode: VisitComplaintMode;
+  isUrgent: boolean;
+}
+
+function formatShortDateId(iso: string | null | undefined): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Makassar',
+  });
+}
+
+function getEncounterScorePill(domain: ClinicDomain, enc: EncounterRow): string | null {
+  if (domain === 'totok_saraf') {
+    const subj = (enc.subjective_json || {}) as Record<string, unknown>;
+    const vasPre = typeof subj.vas_score === 'number' ? subj.vas_score : null;
+    const vasPost = typeof enc.post_session_vas === 'number' ? enc.post_session_vas : null;
+    if (vasPre !== null && vasPost !== null) return `VAS ${vasPre} → ${vasPost}`;
+    if (vasPre !== null) return `VAS ${vasPre}/10`;
+    if (vasPost !== null) return `VAS Pasca ${vasPost}/10`;
+    return null;
+  }
+  const intake = (enc.client_intake_json || {}) as Record<string, unknown>;
+  const sudsPre = typeof intake.suds_pre === 'number' ? intake.suds_pre : null;
+  const sudsPost = typeof enc.suds_post === 'number' ? enc.suds_post : null;
+  if (sudsPre !== null && sudsPost !== null) return `SUDS ${sudsPre} → ${sudsPost}`;
+  if (sudsPre !== null) return `SUDS ${sudsPre}/10`;
+  if (sudsPost !== null) return `SUDS Pasca ${sudsPost}/10`;
+  return null;
+}
 
 function formatEncounterSummaryLine(domain: ClinicDomain, enc: EncounterRow): string {
   if (domain === 'totok_saraf') {
@@ -109,12 +176,27 @@ export default function DualClinicPatientEmrPage({
       : 'totok_saraf';
   const patientIdParam = resolvedParams.id;
   const isHipno = domain === 'hipnoterapi';
+  const searchParams = useSearchParams();
+  const queryAppointmentId = searchParams.get('appointmentId');
+  const queryEncounterId = searchParams.get('encounterId');
+  const initialQueryAppliedRef = useRef(false);
 
   const [patient, setPatient] = useState<DomainPatientRow | null>(null);
   const [encounters, setEncounters] = useState<EncounterRow[]>([]);
+  const [domainAppointments, setDomainAppointments] = useState<DomainAppointmentRow[]>([]);
   const [progress, setProgress] = useState<LongitudinalProgressSummary | null>(null);
   const [activeEncounterId, setActiveEncounterId] = useState<string | null>(null);
+  const [pendingAppointmentDraft, setPendingAppointmentDraft] =
+    useState<PendingAppointmentDraft | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'ACTIVE' | 'HISTORY'>('ACTIVE');
+
+  // New encounter creation modal state
+  const [showNewEncounterModal, setShowNewEncounterModal] = useState(false);
+  const [newVisitDate, setNewVisitDate] = useState('');
+  const [newVisitTime, setNewVisitTime] = useState('');
+  const [newVisitComplaintMode, setNewVisitComplaintMode] =
+    useState<VisitComplaintMode>('keluhan_baru');
+  const [newVisitChiefComplaint, setNewVisitChiefComplaint] = useState('');
 
   const [isLoading, setIsLoading] = useState(true);
   const [migrationRequired, setMigrationRequired] = useState(false);
@@ -171,33 +253,106 @@ export default function DualClinicPatientEmrPage({
         setMigrationRequired(false);
         setPatient(data.patient || null);
         const encList: EncounterRow[] = Array.isArray(data.encounters) ? data.encounters : [];
+        const apptList: DomainAppointmentRow[] = Array.isArray(data.appointments)
+          ? data.appointments
+          : [];
         setEncounters(encList);
+        setDomainAppointments(apptList);
         setProgress(data.progress || null);
 
-        const targetId =
-          preferredEncounterId && encList.some((e) => e.id === preferredEncounterId)
-            ? preferredEncounterId
-            : activeEncounterId && encList.some((e) => e.id === activeEncounterId)
-            ? activeEncounterId
-            : encList[0]?.id || null;
-
-        setActiveEncounterId(targetId);
+        if (preferredEncounterId && encList.some((e) => e.id === preferredEncounterId)) {
+          setPendingAppointmentDraft(null);
+          setActiveEncounterId(preferredEncounterId);
+        } else if (!initialQueryAppliedRef.current) {
+          initialQueryAppliedRef.current = true;
+          if (queryEncounterId && encList.some((e) => e.id === queryEncounterId)) {
+            setPendingAppointmentDraft(null);
+            setActiveEncounterId(queryEncounterId);
+            setActiveSubTab('ACTIVE');
+          } else if (queryAppointmentId) {
+            const linkedEnc = encList.find((e) => e.appointment_id === queryAppointmentId);
+            if (linkedEnc) {
+              setPendingAppointmentDraft(null);
+              setActiveEncounterId(linkedEnc.id);
+              setActiveSubTab('ACTIVE');
+            } else {
+              const matchedAppt = apptList.find((a) => a.id === queryAppointmentId);
+              if (matchedAppt) {
+                const apptComplaint = extractCleanComplaint({
+                  appointmentNotes: matchedAppt.notes,
+                });
+                const apptMode =
+                  parseComplaintModeFromNotes(matchedAppt.notes) || 'keluhan_baru';
+                setPendingAppointmentDraft({
+                  appointmentId: matchedAppt.id,
+                  encounterDate: matchedAppt.slot_start,
+                  complaint: apptComplaint,
+                  complaintMode: apptMode,
+                  isUrgent: isUrgentAppointmentNotes(matchedAppt.notes),
+                });
+                setActiveEncounterId(null);
+                setActiveSubTab('ACTIVE');
+              } else {
+                setPendingAppointmentDraft(null);
+                setActiveEncounterId(encList[0]?.id || null);
+              }
+            }
+          } else {
+            setPendingAppointmentDraft(null);
+            setActiveEncounterId(encList[0]?.id || null);
+          }
+        } else {
+          const targetId =
+            activeEncounterId && encList.some((e) => e.id === activeEncounterId)
+              ? activeEncounterId
+              : pendingAppointmentDraft
+              ? null
+              : encList[0]?.id || null;
+          setActiveEncounterId(targetId);
+        }
       } catch (err) {
         setErrorMsg((err as Error).message);
       } finally {
         setIsLoading(false);
       }
     },
-    [patientIdParam, domain, activeEncounterId]
+    [
+      patientIdParam,
+      domain,
+      activeEncounterId,
+      pendingAppointmentDraft,
+      queryAppointmentId,
+      queryEncounterId,
+    ]
   );
 
   useEffect(() => {
+    initialQueryAppliedRef.current = false;
     fetchPatientEmr();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [patientIdParam, domain]);
+  }, [patientIdParam, domain, queryAppointmentId, queryEncounterId]);
+
+  const appointmentById = useMemo(() => {
+    const map = new Map<string, DomainAppointmentRow>();
+    for (const appt of domainAppointments) {
+      map.set(appt.id, appt);
+    }
+    return map;
+  }, [domainAppointments]);
 
   const activeEncounter = encounters.find((e) => e.id === activeEncounterId) || null;
   const isEncounterLocked = activeEncounter?.status === 'SIGNED_LOCKED';
+  const activeLinkedAppt = activeEncounter?.appointment_id
+    ? appointmentById.get(activeEncounter.appointment_id) || null
+    : null;
+  const isActiveEncounterUrgent = activeEncounter
+    ? isUrgentAppointmentNotes(activeLinkedAppt?.notes)
+    : Boolean(pendingAppointmentDraft?.isUrgent);
+
+  // Clear AI error when switching encounter dates
+  useEffect(() => {
+    setAiErrorState(null);
+  }, [activeEncounterId]);
 
   // Previous encounter (strictly older visit_number than activeEncounter)
   const previousEncounter = activeEncounter
@@ -236,25 +391,76 @@ export default function DualClinicPatientEmrPage({
     }
   }, [activeEncounter, isHipno]);
 
+  const handleOpenNewEncounterModal = () => {
+    const nowWita = getCurrentWitaDateAndTime();
+    setNewVisitDate(nowWita.dateYmd);
+    setNewVisitTime(nowWita.timeHm);
+    setNewVisitComplaintMode('keluhan_baru');
+    setNewVisitChiefComplaint('');
+    setShowNewEncounterModal(true);
+  };
+
+  const handleToggleNewVisitMode = (mode: VisitComplaintMode) => {
+    setNewVisitComplaintMode(mode);
+    if (mode === 'keluhan_baru') {
+      setNewVisitChiefComplaint('');
+    } else {
+      const latest = encounters[0];
+      const latestComplaint = latest ? getEncounterComplaintSummary(domain, latest) : '';
+      setNewVisitChiefComplaint(
+        latestComplaint && !latestComplaint.startsWith('Belum ada') ? latestComplaint : ''
+      );
+    }
+  };
+
   const handleCreateNewEncounter = async () => {
     if (!patient) return;
     setIsCreatingEncounter(true);
     setErrorMsg(null);
     try {
+      const resolvedTs = resolveUrgentWitaTimestamp({
+        customDateWita: newVisitDate,
+        customTimeWita: newVisitTime,
+      });
+      const encounterDateIso = resolvedTs.ok
+        ? resolvedTs.slotStartIso
+        : new Date().toISOString();
+
+      const trimmedComplaint = newVisitChiefComplaint.trim();
+      const initialDomainPayload = isHipno
+        ? {
+            client_intake_json: {
+              visit_chief_complaint: trimmedComplaint,
+              complaint_mode: newVisitComplaintMode,
+            },
+          }
+        : {
+            subjective_json: {
+              visit_chief_complaint: trimmedComplaint,
+              complaint_mode: newVisitComplaintMode,
+            },
+          };
+
       const res = await fetch('/api/admin/clinic/encounters', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           domain,
           patient_id: patient.id,
+          encounter_date: encounterDateIso,
+          ...initialDomainPayload,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal membuat kunjungan baru.');
 
+      setShowNewEncounterModal(false);
+      setPendingAppointmentDraft(null);
       setActiveSubTab('ACTIVE');
       await fetchPatientEmr(data.encounter?.id);
-      showToast(`Kunjungan baru (Sesi ke-${data.encounter?.visit_number}) siap diisi.`);
+      showToast(
+        `Kunjungan baru (Sesi ke-${data.encounter?.visit_number}) siap diisi tanpa menimpa riwayat lama.`
+      );
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -279,12 +485,15 @@ export default function DualClinicPatientEmrPage({
           body: JSON.stringify({
             domain,
             patient_id: patient.id,
+            appointment_id: pendingAppointmentDraft?.appointmentId || null,
+            encounter_date: pendingAppointmentDraft?.encounterDate || undefined,
             ...payload,
           }),
         });
         const createData = await createRes.json();
         if (!createRes.ok) throw new Error(createData.error || 'Gagal menyimpan kunjungan baru.');
         targetEncounterId = createData.encounter?.id || null;
+        setPendingAppointmentDraft(null);
         await fetchPatientEmr(targetEncounterId);
         if (!options?.silent) showToast('Draft asesmen tersimpan & profil master disinkronkan.');
         return targetEncounterId;
@@ -596,7 +805,7 @@ export default function DualClinicPatientEmrPage({
 
                 <button
                   type="button"
-                  onClick={handleCreateNewEncounter}
+                  onClick={handleOpenNewEncounterModal}
                   disabled={isCreatingEncounter}
                   className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs font-extrabold text-white shadow-xs transition disabled:opacity-50 ${
                     isHipno
@@ -795,7 +1004,10 @@ export default function DualClinicPatientEmrPage({
                       <button
                         key={enc.id}
                         type="button"
-                        onClick={() => setActiveEncounterId(enc.id)}
+                        onClick={() => {
+                          setPendingAppointmentDraft(null);
+                          setActiveEncounterId(enc.id);
+                        }}
                         className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold border transition shrink-0 ${
                           selected
                             ? isHipno
@@ -805,7 +1017,9 @@ export default function DualClinicPatientEmrPage({
                         }`}
                       >
                         {locked && <Lock className="h-2.5 w-2.5" />}
-                        <span>Sesi {enc.visit_number}</span>
+                        <span>
+                          Sesi {enc.visit_number} ({formatShortDateId(enc.encounter_date || enc.created_at)})
+                        </span>
                       </button>
                     );
                   })}
@@ -814,7 +1028,7 @@ export default function DualClinicPatientEmrPage({
             </div>
 
             {activeSubTab === 'HISTORY' ? (
-              /* TAB 2: LOCKED VISIT HISTORY */
+              /* TAB 2: CHRONOLOGICAL PER-VISIT ARCHIVE (KELUHAN + AI + PROTOKOL) */
               <div className="space-y-3">
                 {encounters.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-gray-200 bg-white p-10 text-center space-y-2">
@@ -823,7 +1037,7 @@ export default function DualClinicPatientEmrPage({
                     </p>
                     <button
                       type="button"
-                      onClick={handleCreateNewEncounter}
+                      onClick={handleOpenNewEncounterModal}
                       className={`rounded-xl px-4 py-2 text-xs font-bold text-white ${
                         isHipno ? 'bg-indigo-700' : 'bg-emerald-700'
                       }`}
@@ -837,23 +1051,32 @@ export default function DualClinicPatientEmrPage({
                     const hasFlag = isHipno
                       ? Boolean(enc.safety_screening_json?.contraindicated)
                       : Boolean(enc.safety_screening_json?.has_red_flag);
-                    const hasSavedAi = isHipno
-                      ? Boolean(enc.ai_script_protocol_json?.practitioner_cockpit)
-                      : Boolean(enc.ai_protocol_json?.practitioner_cockpit);
+                    const complaintSummary = getEncounterComplaintSummary(domain, enc);
+                    const complaintMode = getEncounterComplaintMode(domain, enc);
+                    const badges = getEncounterCompletionBadges(domain, enc);
+                    const scorePill = getEncounterScorePill(domain, enc);
+                    const linkedAppt = enc.appointment_id
+                      ? appointmentById.get(enc.appointment_id) || null
+                      : null;
+                    const isUrgentVisit = isUrgentAppointmentNotes(linkedAppt?.notes);
 
                     return (
                       <div
                         key={enc.id}
-                        className={`rounded-2xl border bg-white p-5 shadow-xs space-y-3 ${
-                          locked
+                        className={`rounded-2xl border bg-white p-5 shadow-xs space-y-3 transition ${
+                          enc.id === activeEncounterId
+                            ? isHipno
+                              ? 'border-indigo-400 ring-1 ring-indigo-200'
+                              : 'border-emerald-400 ring-1 ring-emerald-200'
+                            : locked
                             ? isHipno
                               ? 'border-indigo-200'
                               : 'border-emerald-200'
                             : 'border-amber-200'
                         }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span
                               className={`rounded-lg px-2.5 py-1 text-xs font-black ${
                                 isHipno
@@ -861,20 +1084,35 @@ export default function DualClinicPatientEmrPage({
                                   : 'bg-emerald-100 text-emerald-950'
                               }`}
                             >
-                              Sesi ke-{enc.visit_number}
+                              Kunjungan ke-{enc.visit_number}
                             </span>
-                            <span className="text-xs font-semibold text-gray-500">
+                            <span className="text-xs font-bold text-gray-700">
                               {formatWITADateTime(enc.encounter_date || enc.created_at)}
                             </span>
                             {locked ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-900">
                                 <Lock className="h-3 w-3" />
-                                <span>Terkunci (SIGNED_LOCKED)</span>
+                                <span>Terkunci</span>
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
                                 <Clock className="h-3 w-3" />
                                 <span>Draft</span>
+                              </span>
+                            )}
+                            {complaintMode === 'keluhan_baru' ? (
+                              <span className="inline-flex items-center rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-extrabold text-sky-900">
+                                Keluhan Baru
+                              </span>
+                            ) : complaintMode === 'lanjutan' ? (
+                              <span className="inline-flex items-center rounded-full bg-gray-100 border border-gray-200 px-2 py-0.5 text-[10px] font-bold text-gray-700">
+                                Lanjutan
+                              </span>
+                            ) : null}
+                            {isUrgentVisit && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-extrabold text-amber-950">
+                                <Zap className="h-2.5 w-2.5 text-amber-700" />
+                                <span>URGENT</span>
                               </span>
                             )}
                             {hasFlag && (
@@ -883,36 +1121,113 @@ export default function DualClinicPatientEmrPage({
                                 <span>{isHipno ? 'Kontraindikasi CHt' : 'Red Flag Medis'}</span>
                               </span>
                             )}
-                            {hasSavedAi && (
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
-                                  isHipno
-                                    ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
-                                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                }`}
-                              >
-                                <Sparkles className="h-3 w-3" />
-                                <span>{isHipno ? 'Skrip CHt & Peta 21H' : 'Protokol & Peta 21H'}</span>
-                              </span>
-                            )}
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveEncounterId(enc.id);
-                              setActiveSubTab('ACTIVE');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-[11px] font-bold text-gray-800 hover:bg-gray-100"
-                          >
-                            <FileText className="h-3.5 w-3.5" />
-                            <span>{locked ? 'Lihat Detail Terkunci' : 'Lanjutkan Isi Draft'}</span>
-                          </button>
+                          {scorePill && (
+                            <span
+                              className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${
+                                isHipno
+                                  ? 'bg-violet-50 border-violet-200 text-violet-900'
+                                  : 'bg-teal-50 border-teal-200 text-teal-900'
+                              }`}
+                            >
+                              {scorePill}
+                            </span>
+                          )}
                         </div>
 
-                        <p className="text-xs text-gray-700 leading-relaxed bg-gray-50 rounded-xl p-3 border border-gray-100">
-                          {formatEncounterSummaryLine(domain, enc)}
-                        </p>
+                        {/* Visit Chief Complaint Highlight */}
+                        <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 space-y-1.5">
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-gray-400">
+                            Keluhan Utama Kunjungan Ini
+                          </div>
+                          <div className="text-sm font-extrabold text-gray-900">
+                            {complaintSummary}
+                          </div>
+                          <p className="text-xs text-gray-600 leading-relaxed">
+                            {formatEncounterSummaryLine(domain, enc)}
+                          </p>
+                        </div>
+
+                        {/* 4 Completeness Badges + Action Buttons */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                                badges.hasAssessment
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : 'bg-gray-50 border-gray-200 text-gray-400'
+                              }`}
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>Asesmen</span>
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                                badges.hasAiStage1
+                                  ? isHipno
+                                    ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : 'bg-gray-50 border-gray-200 text-gray-400'
+                              }`}
+                            >
+                              <Sparkles className="h-3 w-3" />
+                              <span>Analisa AI</span>
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                                badges.hasAiStage2
+                                  ? isHipno
+                                    ? 'bg-violet-50 border-violet-200 text-violet-900'
+                                    : 'bg-teal-50 border-teal-200 text-teal-900'
+                                  : 'bg-gray-50 border-gray-200 text-gray-400'
+                              }`}
+                            >
+                              <FileText className="h-3 w-3" />
+                              <span>{isHipno ? 'Protokol/Skrip CHt' : 'Protokol/Peta 21H'}</span>
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                                badges.hasPostSession
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : 'bg-gray-50 border-gray-200 text-gray-400'
+                              }`}
+                            >
+                              <ClipboardList className="h-3 w-3" />
+                              <span>Catatan Pasca-Sesi</span>
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPendingAppointmentDraft(null);
+                                setActiveEncounterId(enc.id);
+                                setActiveSubTab('ACTIVE');
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                              }}
+                              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[11px] font-extrabold text-white shadow-xs transition ${
+                                isHipno
+                                  ? 'bg-indigo-700 hover:bg-indigo-800'
+                                  : 'bg-emerald-700 hover:bg-emerald-800'
+                              }`}
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              <span>Lihat Lengkap (Keluhan, Analisa AI & Protokol)</span>
+                            </button>
+
+                            <a
+                              href={`/admin/clinic/${domain}/patients/${patient.id}/print?encounterId=${enc.id}&mode=patient`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-[11px] font-bold text-gray-700 hover:bg-gray-50 transition"
+                            >
+                              <Printer className="h-3.5 w-3.5 text-gray-500" />
+                              <span>Cetak PDF Kunjungan Ini</span>
+                            </a>
+                          </div>
+                        </div>
 
                         {locked && enc.signed_at && (
                           <div className="text-[10px] text-gray-400">
@@ -928,6 +1243,93 @@ export default function DualClinicPatientEmrPage({
             ) : (
               /* TAB 1: ACTIVE ENCOUNTER SOAP WORKSPACE */
               <div className="space-y-5">
+                {/* Prominent Banner Indicating Exactly Which Visit Date & Complaint Is Viewed */}
+                {activeEncounter ? (
+                  <div
+                    className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs ${
+                      isHipno
+                        ? 'border-indigo-300 bg-indigo-50 text-indigo-950'
+                        : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-extrabold">
+                          Sedang melihat Kunjungan ke-{activeEncounter.visit_number} — Tanggal{' '}
+                          {formatShortDateId(
+                            activeEncounter.encounter_date || activeEncounter.created_at
+                          )}{' '}
+                          — Keluhan: {getEncounterComplaintSummary(domain, activeEncounter)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                        {isEncounterLocked ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-2 py-0.5 text-white">
+                            <Lock className="h-2.5 w-2.5" />
+                            <span>Mode Baca Terkunci (SIGNED_LOCKED)</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-amber-900">
+                            <Clock className="h-2.5 w-2.5" />
+                            <span>Draft Aktif (Dapat Diedit)</span>
+                          </span>
+                        )}
+                        {getEncounterComplaintMode(domain, activeEncounter) === 'keluhan_baru' && (
+                          <span className="rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-sky-900">
+                            Keluhan Baru / Berbeda
+                          </span>
+                        )}
+                        {getEncounterComplaintMode(domain, activeEncounter) === 'lanjutan' && (
+                          <span className="rounded-full bg-white border border-gray-200 px-2 py-0.5 text-gray-700">
+                            Lanjutan Keluhan Sebelumnya
+                          </span>
+                        )}
+                        {isActiveEncounterUrgent && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-200 px-2 py-0.5 text-amber-950">
+                            <Zap className="h-2.5 w-2.5" />
+                            <span>URGENT / DI LUAR JADWAL</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={`/admin/clinic/${domain}/patients/${patient.id}/print?encounterId=${activeEncounter.id}&mode=patient`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-gray-300 bg-white px-3 py-1.5 text-[11px] font-bold text-gray-800 hover:bg-gray-50"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        <span>Cetak PDF Kunjungan Ini</span>
+                      </a>
+                    </div>
+                  </div>
+                ) : pendingAppointmentDraft ? (
+                  <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 font-extrabold">
+                        <Calendar className="h-4 w-4 text-amber-700" />
+                        <span>
+                          Menyiapkan Kunjungan Baru dari Jadwal — Tanggal{' '}
+                          {formatShortDateId(pendingAppointmentDraft.encounterDate)} — Keluhan:{' '}
+                          {pendingAppointmentDraft.complaint || 'Siap diisi pada Langkah 1'}
+                        </span>
+                        {pendingAppointmentDraft.isUrgent && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-extrabold text-amber-950">
+                            <Zap className="h-2.5 w-2.5" />
+                            <span>URGENT</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-amber-900">
+                        Profil master permanen (riwayat/obat/VAKOG) tetap terisi otomatis, sementara
+                        keluhan kunjungan ini dimulai bersih tanpa menyalin keluhan lama.
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+
                 {/* Previous Visit Summary Card (shown automatically on Visit >= 2) */}
                 {previousEncounter && (
                   <div
@@ -945,14 +1347,10 @@ export default function DualClinicPatientEmrPage({
                     <div className="space-y-0.5">
                       <div className="font-extrabold">
                         Ringkasan Sesi Sebelumnya — Sesi ke-{previousEncounter.visit_number} (
-                        {new Date(
+                        {formatShortDateId(
                           previousEncounter.encounter_date || previousEncounter.created_at
-                        ).toLocaleDateString('id-ID', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
-                        ):
+                        )}
+                        ) — {getEncounterComplaintSummary(domain, previousEncounter)}:
                       </div>
                       <p className="leading-relaxed opacity-90">
                         {formatEncounterSummaryLine(domain, previousEncounter)}
@@ -964,12 +1362,25 @@ export default function DualClinicPatientEmrPage({
                 {/* 4-Step Isolated Clinic Stepper */}
                 {isHipno ? (
                   <HypnoAssessmentStepper
+                    key={
+                      activeEncounter
+                        ? activeEncounter.id
+                        : pendingAppointmentDraft?.appointmentId || 'new-hp'
+                    }
                     initialData={
                       activeEncounter
                         ? {
                             client_intake_json: activeEncounter.client_intake_json,
                             mind_profile_json: activeEncounter.mind_profile_json,
                             safety_screening_json: activeEncounter.safety_screening_json,
+                          }
+                        : null
+                    }
+                    appointmentPrefill={
+                      !activeEncounter && pendingAppointmentDraft
+                        ? {
+                            complaint: pendingAppointmentDraft.complaint,
+                            complaintMode: pendingAppointmentDraft.complaintMode,
                           }
                         : null
                     }
@@ -986,6 +1397,11 @@ export default function DualClinicPatientEmrPage({
                   />
                 ) : (
                   <TotokAssessmentStepper
+                    key={
+                      activeEncounter
+                        ? activeEncounter.id
+                        : pendingAppointmentDraft?.appointmentId || 'new-ts'
+                    }
                     initialData={
                       activeEncounter
                         ? {
@@ -993,6 +1409,14 @@ export default function DualClinicPatientEmrPage({
                             objective_json: activeEncounter.objective_json,
                             safety_screening_json: activeEncounter.safety_screening_json,
                             lifestyle_json: activeEncounter.lifestyle_json,
+                          }
+                        : null
+                    }
+                    appointmentPrefill={
+                      !activeEncounter && pendingAppointmentDraft
+                        ? {
+                            complaint: pendingAppointmentDraft.complaint,
+                            complaintMode: pendingAppointmentDraft.complaintMode,
                           }
                         : null
                     }
@@ -1207,6 +1631,140 @@ export default function DualClinicPatientEmrPage({
         )}
       </main>
 
+      {/* Create New Visit Encounter Modal (Date + Keluhan Baru vs Lanjutan) */}
+      {showNewEncounterModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-gray-900">
+                  Buat Kunjungan Baru — {patient?.full_name}
+                </h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Kunjungan lama tetap utuh di Riwayat Kunjungan dan tidak akan tertimpa.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewEncounterModal(false)}
+                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                  Tanggal Kunjungan (WITA)
+                </label>
+                <input
+                  type="date"
+                  value={newVisitDate}
+                  onChange={(e) => setNewVisitDate(e.target.value)}
+                  className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs focus:border-klinik-primary focus:outline-hidden"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                  Jam Kunjungan (WITA)
+                </label>
+                <input
+                  type="time"
+                  value={newVisitTime}
+                  onChange={(e) => setNewVisitTime(e.target.value)}
+                  className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs focus:border-klinik-primary focus:outline-hidden"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold text-gray-700">
+                Jenis Keluhan Kunjungan Ini
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleNewVisitMode('keluhan_baru')}
+                  className={`rounded-xl border p-2.5 text-left text-xs transition ${
+                    newVisitComplaintMode === 'keluhan_baru'
+                      ? isHipno
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-950 font-extrabold'
+                        : 'border-emerald-700 bg-emerald-50 text-emerald-950 font-extrabold'
+                      : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  <div>Keluhan Baru / Berbeda</div>
+                  <div className="text-[10px] font-normal text-gray-500 mt-0.5">
+                    Form keluhan mulai kosong bersih
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleNewVisitMode('lanjutan')}
+                  className={`rounded-xl border p-2.5 text-left text-xs transition ${
+                    newVisitComplaintMode === 'lanjutan'
+                      ? isHipno
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-950 font-extrabold'
+                        : 'border-emerald-700 bg-emerald-50 text-emerald-950 font-extrabold'
+                      : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  <div>Lanjutan Sesi Sebelumnya</div>
+                  <div className="text-[10px] font-normal text-gray-500 mt-0.5">
+                    Melanjutkan evaluasi keluhan lama
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                Judul Keluhan Utama Kunjungan Ini (Opsional)
+              </label>
+              <input
+                type="text"
+                value={newVisitChiefComplaint}
+                onChange={(e) => setNewVisitChiefComplaint(e.target.value)}
+                placeholder={
+                  isHipno
+                    ? 'Mis. Asam lambung & susah tidur pasca beban kerja'
+                    : 'Mis. Pinggang kanan menjalar ke betis'
+                }
+                className="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs focus:border-klinik-primary focus:outline-hidden"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowNewEncounterModal(false)}
+                className="flex-1 rounded-xl bg-gray-100 py-2.5 text-xs font-bold text-gray-700 hover:bg-gray-200"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleCreateNewEncounter}
+                disabled={isCreatingEncounter}
+                className={`flex-1 rounded-xl py-2.5 text-xs font-extrabold text-white flex items-center justify-center gap-1.5 disabled:opacity-50 ${
+                  isHipno
+                    ? 'bg-indigo-700 hover:bg-indigo-800'
+                    : 'bg-emerald-700 hover:bg-emerald-800'
+                }`}
+              >
+                {isCreatingEncounter ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" />
+                )}
+                <span>Buat Kunjungan (Draft)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Unlock Reason Modal */}
       {showUnlockModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
@@ -1249,6 +1807,7 @@ export default function DualClinicPatientEmrPage({
       {/* Quick Follow-Up Booking Modal */}
       <QuickFollowUpBookingModal
         isOpen={isFollowUpOpen}
+        activeWorkspace={domain}
         preselectedPatient={preselectedFollowUp}
         defaultDaysAhead={4}
         onClose={() => setIsFollowUpOpen(false)}

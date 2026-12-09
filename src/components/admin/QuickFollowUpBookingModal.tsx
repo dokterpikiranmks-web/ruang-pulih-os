@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   X,
   Search,
@@ -20,8 +21,14 @@ import {
   Sparkles,
   Repeat,
   BadgeCheck,
+  Zap,
+  FolderOpen,
 } from 'lucide-react';
 import { getWITAParts } from '@/lib/utils/timezone';
+import {
+  getCurrentWitaDateAndTime,
+  type VisitComplaintMode,
+} from '@/lib/appointments/urgent-override';
 import {
   SERVICE_PACKAGE_CATALOG,
   type ServicePackageKey,
@@ -122,12 +129,20 @@ export default function QuickFollowUpBookingModal({
   defaultDaysAhead = 4,
   activeWorkspace = 'totok_saraf',
 }: QuickFollowUpBookingModalProps) {
+  const router = useRouter();
   const isLockedMode = Boolean(preselectedPatient?.id);
 
   // Selected patient state (either locked via prop or picked via Mode 2 search)
   const [selectedPatient, setSelectedPatient] = useState<PreselectedRepeatPatient | null>(
     preselectedPatient
   );
+
+  // Urgent / Out-of-Schedule & Complaint Mode state
+  const [isUrgentMode, setIsUrgentMode] = useState(false);
+  const [customTimeWita, setCustomTimeWita] = useState(() => getCurrentWitaDateAndTime().timeHm);
+  const [skipWaTicket, setSkipWaTicket] = useState(false);
+  const [complaintMode, setComplaintMode] = useState<VisitComplaintMode>('lanjutan');
+  const [rememberedComplaint, setRememberedComplaint] = useState('');
 
   // Mode 2 search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -182,11 +197,10 @@ export default function QuickFollowUpBookingModal({
     );
     const nextVisit = (pt.visit_count || 1) + 1;
     const baseComplaint = (pt.last_complaint || '').trim();
-    setComplaintNote(
-      baseComplaint
-        ? baseComplaint
-        : `Evaluasi lanjutan sesi ke-${nextVisit}`
-    );
+    const fallbackComplaint = baseComplaint || `Evaluasi lanjutan sesi ke-${nextVisit}`;
+    setRememberedComplaint(fallbackComplaint);
+    setComplaintMode('lanjutan');
+    setComplaintNote(fallbackComplaint);
     // Auto-suggest package session checkbox if previous service was a 3-session package
     const prevWasPackage =
       preferredService === 'PACKAGE_3X_400K' || preferredService === 'HIPNOTERAPI_PAKET_3';
@@ -202,6 +216,9 @@ export default function QuickFollowUpBookingModal({
     setIsResending(false);
     setCopiedTicket(false);
     setSendWa(true);
+    setIsUrgentMode(false);
+    setCustomTimeWita(getCurrentWitaDateAndTime().timeHm);
+    setSkipWaTicket(false);
     setSearchQuery('');
     setSelectedSlotStart(null);
     setSelectedDate(getWITADateStringOffset(defaultDaysAhead));
@@ -284,8 +301,7 @@ export default function QuickFollowUpBookingModal({
 
   const nextVisitNumber = (selectedPatient?.visit_count || 0) + 1;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitFollowUp = async (openEmrAfterSave: boolean) => {
     setErrorMsg(null);
 
     if (!selectedPatient) {
@@ -293,7 +309,12 @@ export default function QuickFollowUpBookingModal({
       return;
     }
 
-    if (!selectedSlotStart) {
+    if (isUrgentMode) {
+      if (!selectedDate || !customTimeWita) {
+        setErrorMsg('Tanggal dan jam bebas WITA wajib diisi pada mode Urgent.');
+        return;
+      }
+    } else if (!selectedSlotStart) {
       setErrorMsg('Silakan pilih salah satu jam sesi WITA yang tersedia.');
       return;
     }
@@ -314,10 +335,15 @@ export default function QuickFollowUpBookingModal({
           age: selectedPatient.age ?? null,
           address: selectedPatient.address ?? null,
           complaint_summary: complaintNote.trim() || null,
+          complaint_mode: complaintMode,
           package_type: serviceKey,
           session_format: activeCategory === 'HIPNOTERAPI' ? sessionFormat : 'OFFLINE',
-          slot_start: selectedSlotStart,
-          send_wa_notification: sendWa,
+          slot_start: isUrgentMode ? null : selectedSlotStart,
+          is_urgent_override: isUrgentMode,
+          custom_date_wita: isUrgentMode ? selectedDate : null,
+          custom_time_wita: isUrgentMode ? customTimeWita : null,
+          skip_wa_ticket: isUrgentMode ? skipWaTicket : false,
+          send_wa_notification: isUrgentMode ? !skipWaTicket && sendWa : sendWa,
           is_package_session: isPackageSession,
           package_note: packageNote,
         }),
@@ -330,12 +356,23 @@ export default function QuickFollowUpBookingModal({
 
       onSuccess();
 
-      if (data.wa_delivery && data.appointment?.id) {
+      if (openEmrAfterSave) {
+        const domain = data.clinic_domain === 'hipnoterapi' ? 'hipnoterapi' : 'totok_saraf';
+        const targetId = data.domain_patient_id || data.patient?.id || selectedPatient.id;
+        const apptId = data.appointment_id || data.appointment?.id;
+        onClose();
+        router.push(
+          `/admin/clinic/${domain}/patients/${targetId}${apptId ? `?appointmentId=${apptId}` : ''}`
+        );
+        return;
+      }
+
+      if (data.wa_delivery && data.appointment?.id && !skipWaTicket) {
         setBookingResult({
           appointmentId: data.appointment.id,
           patientName: data.patient?.full_name || selectedPatient.full_name,
           patientWa: data.patient?.whatsapp || selectedPatient.wa_number,
-          timeFormatted: data.time_formatted || selectedSlotStart,
+          timeFormatted: data.time_formatted || selectedSlotStart || `${selectedDate} ${customTimeWita} WITA`,
           visitNumber: data.visit_number || nextVisitNumber,
           isPackageSession: Boolean(data.is_package_session),
           waDelivery: data.wa_delivery,
@@ -348,6 +385,11 @@ export default function QuickFollowUpBookingModal({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitFollowUp(false);
   };
 
   const handleResendTicket = async () => {
@@ -681,6 +723,89 @@ export default function QuickFollowUpBookingModal({
                     )}
                   </div>
 
+                  {/* Schedule Mode Switcher: Reguler vs Urgent Jam Bebas */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUrgentMode(false);
+                        setSkipWaTicket(false);
+                      }}
+                      className={`flex items-center justify-center gap-1 rounded-xl border-2 px-2.5 py-2 text-[11px] font-extrabold transition ${
+                        !isUrgentMode
+                          ? 'border-klinik-primary bg-emerald-50 text-klinik-primary'
+                          : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+                      }`}
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>Jadwal Reguler (Pilih Slot)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nowWita = getCurrentWitaDateAndTime();
+                        setIsUrgentMode(true);
+                        setSelectedDate(nowWita.dateYmd);
+                        setCustomTimeWita(nowWita.timeHm);
+                        setSkipWaTicket(true);
+                      }}
+                      className={`flex items-center justify-center gap-1 rounded-xl border-2 px-2.5 py-2 text-[11px] font-extrabold transition ${
+                        isUrgentMode
+                          ? 'border-amber-500 bg-amber-50 text-amber-950'
+                          : 'border-gray-200 bg-white text-gray-600 hover:border-amber-300'
+                      }`}
+                    >
+                      <Zap className="h-3.5 w-3.5 text-amber-600" />
+                      <span>Urgent / Di Luar Jadwal (Jam Bebas)</span>
+                    </button>
+                  </div>
+
+                  {isUrgentMode ? (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/60 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold text-amber-950">
+                          Tanggal & Jam Bebas WITA (Bisa Backdate)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nowWita = getCurrentWitaDateAndTime();
+                            setSelectedDate(nowWita.dateYmd);
+                            setCustomTimeWita(nowWita.timeHm);
+                            setSkipWaTicket(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2 py-1 text-[10px] font-extrabold text-white hover:bg-amber-700"
+                        >
+                          <Zap className="h-3 w-3" />
+                          <span>Sekarang (WITA)</span>
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="date"
+                          value={selectedDate}
+                          onChange={(e) => setSelectedDate(e.target.value)}
+                          className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-bold"
+                        />
+                        <input
+                          type="time"
+                          value={customTimeWita}
+                          onChange={(e) => setCustomTimeWita(e.target.value)}
+                          className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 cursor-pointer text-[11px] font-bold text-amber-950">
+                        <input
+                          type="checkbox"
+                          checked={skipWaTicket}
+                          onChange={(e) => setSkipWaTicket(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded-sm border-amber-400 text-amber-700"
+                        />
+                        <span>Pasien sudah di klinik (tidak perlu kirim tiket WA)</span>
+                      </label>
+                    </div>
+                  ) : (
+                    <>
                   {/* Quick WITA Date Selector (1-Tap Shortcuts + 30-Day Free Date Picker) */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -786,6 +911,8 @@ export default function QuickFollowUpBookingModal({
                       </div>
                     )}
                   </div>
+                    </>
+                  )}
 
                   {/* Prefilled Service Selector (Compact) */}
                   <div className="space-y-1.5">
@@ -856,42 +983,82 @@ export default function QuickFollowUpBookingModal({
                     </label>
                   </div>
 
-                  {/* Prefilled Complaint / Follow-Up Note */}
-                  <div>
-                    <label className="text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
-                      <FileText className="h-3.5 w-3.5 text-gray-400" />
-                      <span>Catatan Keluhan / Fokus Evaluasi (Otomatis Terisi)</span>
-                    </label>
+                  {/* Complaint Mode Toggle + Complaint Input */}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <label className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
+                        <FileText className="h-3.5 w-3.5 text-gray-400" />
+                        <span>Keluhan / Fokus Kunjungan Ini</span>
+                      </label>
+                      <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComplaintMode('keluhan_baru');
+                            setComplaintNote('');
+                          }}
+                          className={`rounded-md px-2 py-0.5 font-bold transition ${
+                            complaintMode === 'keluhan_baru'
+                              ? 'bg-emerald-700 text-white'
+                              : 'text-gray-600'
+                          }`}
+                        >
+                          Keluhan Baru / Berbeda
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComplaintMode('lanjutan');
+                            if (!complaintNote.trim() && rememberedComplaint) {
+                              setComplaintNote(rememberedComplaint);
+                            }
+                          }}
+                          className={`rounded-md px-2 py-0.5 font-bold transition ${
+                            complaintMode === 'lanjutan'
+                              ? 'bg-teal-700 text-white'
+                              : 'text-gray-600'
+                          }`}
+                        >
+                          Lanjutan Keluhan Sebelumnya
+                        </button>
+                      </div>
+                    </div>
                     <textarea
                       rows={2}
                       value={complaintNote}
                       onChange={(e) => setComplaintNote(e.target.value)}
-                      placeholder={`Contoh: Evaluasi pinggang sesi ke-${nextVisitNumber}`}
+                      placeholder={
+                        complaintMode === 'keluhan_baru'
+                          ? 'Ketik keluhan baru untuk kunjungan ini...'
+                          : `Contoh: Evaluasi pinggang sesi ke-${nextVisitNumber}`
+                      }
                       className="w-full rounded-xl border border-gray-200 p-2.5 text-xs focus:border-klinik-primary focus:outline-hidden focus:ring-1 focus:ring-klinik-primary"
                     />
                   </div>
 
                   {/* Send WA Notification Toggle */}
-                  <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-2.5">
-                    <label className="flex items-center gap-2 cursor-pointer text-xs">
-                      <input
-                        type="checkbox"
-                        checked={sendWa}
-                        onChange={(e) => setSendWa(e.target.checked)}
-                        className="h-4 w-4 rounded-sm border-gray-300 text-klinik-primary focus:ring-klinik-primary"
-                      />
-                      <Send className="h-3 w-3 text-blue-600 shrink-0" />
-                      <span className="font-bold text-blue-950">
-                        Kirim tiket konfirmasi otomatis via WhatsApp (+ pengingat H-1 & H-2j)
-                      </span>
-                    </label>
-                  </div>
+                  {!(isUrgentMode && skipWaTicket) && (
+                    <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-2.5">
+                      <label className="flex items-center gap-2 cursor-pointer text-xs">
+                        <input
+                          type="checkbox"
+                          checked={sendWa}
+                          onChange={(e) => setSendWa(e.target.checked)}
+                          className="h-4 w-4 rounded-sm border-gray-300 text-klinik-primary focus:ring-klinik-primary"
+                        />
+                        <Send className="h-3 w-3 text-blue-600 shrink-0" />
+                        <span className="font-bold text-blue-950">
+                          Kirim tiket konfirmasi otomatis via WhatsApp (+ pengingat H-1 & H-2j)
+                        </span>
+                      </label>
+                    </div>
+                  )}
                 </form>
               )}
             </div>
 
             {/* Footer */}
-            <div className="flex items-center justify-end gap-2 border-t border-gray-100 px-5 py-3.5 bg-gray-50/50 rounded-b-2xl">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 px-5 py-3.5 bg-gray-50/50 rounded-b-2xl">
               <button
                 type="button"
                 onClick={onClose}
@@ -901,24 +1068,42 @@ export default function QuickFollowUpBookingModal({
                 Batal
               </button>
               {selectedPatient && (
-                <button
-                  type="submit"
-                  form="quick-followup-form"
-                  disabled={isSubmitting || !selectedSlotStart}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-klinik-primary px-5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-klinik-primaryLight transition disabled:opacity-50"
-                >
-                  {isSubmitting ? (
-                    <>
+                <>
+                  <button
+                    type="submit"
+                    form="quick-followup-form"
+                    disabled={
+                      isSubmitting ||
+                      (!isUrgentMode && !selectedSlotStart) ||
+                      (isUrgentMode && (!selectedDate || !customTimeWita))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 bg-white px-4 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-50 transition disabled:opacity-50"
+                  >
+                    {isSubmitting ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Menyimpan...</span>
-                    </>
-                  ) : (
-                    <>
+                    ) : (
                       <Check className="h-3.5 w-3.5" />
-                      <span>Simpan & Buat Jadwal</span>
-                    </>
-                  )}
-                </button>
+                    )}
+                    <span>Simpan & Buat Jadwal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => submitFollowUp(true)}
+                    disabled={
+                      isSubmitting ||
+                      (!isUrgentMode && !selectedSlotStart) ||
+                      (isUrgentMode && (!selectedDate || !customTimeWita))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-klinik-primary px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-klinik-primaryLight transition disabled:opacity-50"
+                  >
+                    {isSubmitting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FolderOpen className="h-3.5 w-3.5 text-klinik-gold" />
+                    )}
+                    <span>Simpan & Buka EMR</span>
+                  </button>
+                </>
               )}
             </div>
           </>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   X,
   Search,
@@ -23,8 +24,14 @@ import {
   Repeat,
   Sparkles,
   BadgeCheck,
+  Zap,
+  FolderOpen,
 } from 'lucide-react';
 import { getWITAParts } from '@/lib/utils/timezone';
+import {
+  getCurrentWitaDateAndTime,
+  type VisitComplaintMode,
+} from '@/lib/appointments/urgent-override';
 import {
   SERVICE_PACKAGE_CATALOG,
   type ServicePackageKey,
@@ -81,6 +88,7 @@ interface ManualBookingModalProps {
   onClose: () => void;
   onSuccess: () => void;
   activeWorkspace?: 'totok_saraf' | 'hipnoterapi';
+  defaultUrgentMode?: boolean;
 }
 
 function getWITADateOffset(daysOffset: number): string {
@@ -97,9 +105,18 @@ export default function ManualBookingModal({
   onClose,
   onSuccess,
   activeWorkspace = 'totok_saraf',
+  defaultUrgentMode = false,
 }: ManualBookingModalProps) {
+  const router = useRouter();
   // Top-level Mode Tab: Pasien Baru vs Pasien Lama (Tanpa Ketik Ulang)
   const [bookingTab, setBookingTab] = useState<'NEW' | 'EXISTING'>('NEW');
+
+  // Urgent / Out-of-Schedule & Complaint Mode state
+  const [isUrgentMode, setIsUrgentMode] = useState(defaultUrgentMode);
+  const [customTimeWita, setCustomTimeWita] = useState(() => getCurrentWitaDateAndTime().timeHm);
+  const [skipWaTicket, setSkipWaTicket] = useState(defaultUrgentMode);
+  const [complaintMode, setComplaintMode] = useState<VisitComplaintMode>('keluhan_baru');
+  const [rememberedLastComplaint, setRememberedLastComplaint] = useState('');
 
   // Search state (Mode 2: Pasien Lama)
   const [searchQuery, setSearchQuery] = useState('');
@@ -147,6 +164,7 @@ export default function ManualBookingModal({
   // Reset form on open
   useEffect(() => {
     if (isOpen) {
+      const nowWita = getCurrentWitaDateAndTime();
       setBookingTab('NEW');
       setSearchQuery('');
       setSearchResults([]);
@@ -157,20 +175,25 @@ export default function ManualBookingModal({
       setAge('');
       setAddress('');
       setComplaintSummary('');
+      setRememberedLastComplaint('');
+      setComplaintMode('keluhan_baru');
       setPackageType(
         activeWorkspace === 'hipnoterapi' ? 'HIPNOTERAPI_LENGKAP' : 'SINGLE_150K'
       );
       setSessionFormat('OFFLINE');
       setIsPackageSession(false);
-      setSendWa(true);
-      setSelectedDate(getWITADateOffset(0));
+      setIsUrgentMode(Boolean(defaultUrgentMode));
+      setCustomTimeWita(nowWita.timeHm);
+      setSkipWaTicket(Boolean(defaultUrgentMode));
+      setSendWa(!defaultUrgentMode);
+      setSelectedDate(nowWita.dateYmd);
       setSelectedSlotStart(null);
       setErrorMsg(null);
       setBookingResult(null);
       setIsResending(false);
       setCopiedTicket(false);
     }
-  }, [isOpen, activeWorkspace]);
+  }, [isOpen, activeWorkspace, defaultUrgentMode]);
 
   // Fetch 8 latest patients immediately when switching to 'EXISTING' tab + debounced search on query
   useEffect(() => {
@@ -256,9 +279,11 @@ export default function ManualBookingModal({
     setAddress(patient.address || '');
     setPackageType(prevService);
     setSessionFormat(prevFormat);
-    setComplaintSummary(
-      patient.last_complaint?.trim() || `Evaluasi kontrol sesi ke-${visits + 1}`
-    );
+    const prevComplaint =
+      patient.last_complaint?.trim() || `Evaluasi kontrol sesi ke-${visits + 1}`;
+    setRememberedLastComplaint(prevComplaint);
+    setComplaintMode('lanjutan');
+    setComplaintSummary(prevComplaint);
     setIsPackageSession(
       prevService === 'PACKAGE_3X_400K' || prevService === 'HIPNOTERAPI_PAKET_3'
     );
@@ -289,8 +314,7 @@ export default function ManualBookingModal({
 
   const nextVisitNumber = selectedPatientId ? selectedPatientVisitCount + 1 : 1;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitManualBooking = async (openEmrAfterSave: boolean) => {
     setErrorMsg(null);
 
     if (bookingTab === 'EXISTING' && !selectedPatientId) {
@@ -298,7 +322,17 @@ export default function ManualBookingModal({
       return;
     }
 
-    if (!selectedSlotStart) {
+    if (bookingTab === 'NEW' && (!fullName.trim() || !whatsapp.trim())) {
+      setErrorMsg('Nama lengkap dan nomor WhatsApp wajib diisi.');
+      return;
+    }
+
+    if (isUrgentMode) {
+      if (!selectedDate || !customTimeWita) {
+        setErrorMsg('Tanggal dan jam bebas WITA wajib diisi pada mode Urgent.');
+        return;
+      }
+    } else if (!selectedSlotStart) {
       setErrorMsg('Silakan pilih salah satu sesi jam praktek yang tersedia.');
       return;
     }
@@ -319,10 +353,15 @@ export default function ManualBookingModal({
           age: age ? parseInt(age, 10) : null,
           address: address.trim() || null,
           complaint_summary: complaintSummary.trim() || null,
+          complaint_mode: complaintMode,
           package_type: packageType,
           session_format: activeCategory === 'HIPNOTERAPI' ? sessionFormat : 'OFFLINE',
-          slot_start: selectedSlotStart,
-          send_wa_notification: sendWa,
+          slot_start: isUrgentMode ? null : selectedSlotStart,
+          is_urgent_override: isUrgentMode,
+          custom_date_wita: isUrgentMode ? selectedDate : null,
+          custom_time_wita: isUrgentMode ? customTimeWita : null,
+          skip_wa_ticket: isUrgentMode ? skipWaTicket : false,
+          send_wa_notification: isUrgentMode ? !skipWaTicket && sendWa : sendWa,
           is_package_session: isPackageSession,
           package_note: packageNote,
         }),
@@ -336,12 +375,25 @@ export default function ManualBookingModal({
 
       onSuccess();
 
-      if (data.wa_delivery && data.appointment?.id) {
+      if (openEmrAfterSave) {
+        const domain = data.clinic_domain === 'hipnoterapi' ? 'hipnoterapi' : 'totok_saraf';
+        const targetId = data.domain_patient_id || data.patient?.id;
+        const apptId = data.appointment_id || data.appointment?.id;
+        onClose();
+        if (targetId) {
+          router.push(
+            `/admin/clinic/${domain}/patients/${targetId}${apptId ? `?appointmentId=${apptId}` : ''}`
+          );
+        }
+        return;
+      }
+
+      if (data.wa_delivery && data.appointment?.id && !skipWaTicket) {
         setBookingResult({
           appointmentId: data.appointment.id,
           patientName: data.patient?.full_name || fullName.trim(),
           patientWa: data.patient?.whatsapp || whatsapp.trim(),
-          timeFormatted: data.time_formatted || selectedSlotStart,
+          timeFormatted: data.time_formatted || selectedSlotStart || `${selectedDate} ${customTimeWita} WITA`,
           visitNumber: data.visit_number || nextVisitNumber,
           isPackageSession: Boolean(data.is_package_session),
           waDelivery: data.wa_delivery,
@@ -354,6 +406,11 @@ export default function ManualBookingModal({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitManualBooking(false);
   };
 
   const handleResendTicket = async () => {
@@ -867,103 +924,208 @@ export default function ManualBookingModal({
                   )}
                 </div>
 
-                {/* Pemilihan Tanggal & Sesi Jam (WITA) dengan 1-Ketuk Pintasan */}
-                <div className="space-y-2.5 pt-2 border-t border-gray-100">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
-                      <Clock className="h-4 w-4 text-klinik-primary" />
-                      <span>Pilih Tanggal & Sesi Jam (WITA)</span>
-                    </label>
-                    <input
-                      type="date"
-                      min={minDateStr}
-                      max={maxDateStr}
-                      value={selectedDate}
-                      onChange={(e) => setSelectedDate(e.target.value)}
-                      className="rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-semibold focus:border-klinik-primary focus:outline-hidden"
-                    />
+                {/* Pemilihan Tanggal & Sesi Jam (WITA) — Reguler vs Urgent / Jam Bebas */}
+                <div className="space-y-3 pt-2 border-t border-gray-100">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUrgentMode(false);
+                        setSkipWaTicket(false);
+                      }}
+                      className={`flex items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs font-extrabold transition ${
+                        !isUrgentMode
+                          ? 'border-klinik-primary bg-emerald-50 text-klinik-primary'
+                          : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+                      }`}
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>Jadwal Reguler (Pilih Slot)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nowWita = getCurrentWitaDateAndTime();
+                        setIsUrgentMode(true);
+                        setCustomTimeWita(nowWita.timeHm);
+                        if (selectedDate === nowWita.dateYmd) {
+                          setSkipWaTicket(true);
+                        }
+                      }}
+                      className={`flex items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs font-extrabold transition ${
+                        isUrgentMode
+                          ? 'border-amber-500 bg-amber-50 text-amber-950 shadow-2xs'
+                          : 'border-gray-200 bg-white text-gray-600 hover:border-amber-300 hover:bg-amber-50/40'
+                      }`}
+                    >
+                      <Zap className="h-3.5 w-3.5 text-amber-600" />
+                      <span>Urgent / Di Luar Jadwal (Jam Bebas)</span>
+                    </button>
                   </div>
 
-                  {/* Quick 1-Tap Date Shortcuts */}
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {dateShortcuts.map((sc) => {
-                      const isActive = selectedDate === sc.dateStr;
-                      return (
+                  {isUrgentMode ? (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/60 p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold text-amber-950">
+                          Mode Urgent / Walk-in / Backdate (Bypass Slot & Jam Operasional)
+                        </span>
                         <button
-                          key={sc.label}
                           type="button"
-                          onClick={() => setSelectedDate(sc.dateStr)}
-                          className={`rounded-xl py-1.5 px-2 text-center border transition ${
-                            isActive
-                              ? 'border-klinik-primary bg-klinik-primary text-white shadow-2xs'
-                              : 'border-gray-200 bg-white text-gray-700 hover:border-klinik-primary hover:bg-emerald-50/40'
-                          }`}
+                          onClick={() => {
+                            const nowWita = getCurrentWitaDateAndTime();
+                            setSelectedDate(nowWita.dateYmd);
+                            setCustomTimeWita(nowWita.timeHm);
+                            setSkipWaTicket(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-amber-700 transition"
                         >
-                          <div className="text-[11px] font-extrabold">{sc.label}</div>
-                          <div
-                            className={`text-[10px] ${
-                              isActive ? 'text-emerald-100' : 'text-gray-400'
-                            }`}
-                          >
-                            {new Date(`${sc.dateStr}T12:00:00+08:00`).toLocaleDateString('id-ID', {
-                              day: 'numeric',
-                              month: 'short',
-                            })}
-                          </div>
+                          <Zap className="h-3 w-3" />
+                          <span>Sekarang (WITA)</span>
                         </button>
-                      );
-                    })}
-                  </div>
+                      </div>
 
-                  {/* Slots buttons */}
-                  {isLoadingSlots ? (
-                    <div className="py-6 text-center text-xs text-gray-400 flex items-center justify-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin text-klinik-primary" />
-                      <span>Memeriksa ketersediaan sesi...</span>
-                    </div>
-                  ) : slots.length === 0 ? (
-                    <div className="py-4 text-center text-xs text-gray-400">
-                      Tidak ada slot tersedia untuk tanggal ini.
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                            Tanggal Bebas (Bisa Hari Ini / Backdate / Depan)
+                          </label>
+                          <input
+                            type="date"
+                            value={selectedDate}
+                            onChange={(e) => {
+                              setSelectedDate(e.target.value);
+                              if (e.target.value === getCurrentWitaDateAndTime().dateYmd) {
+                                setSkipWaTicket(true);
+                              }
+                            }}
+                            className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-bold focus:border-amber-600 focus:outline-hidden"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                            Jam Bebas (WITA)
+                          </label>
+                          <input
+                            type="time"
+                            value={customTimeWita}
+                            onChange={(e) => setCustomTimeWita(e.target.value)}
+                            className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-mono font-bold focus:border-amber-600 focus:outline-hidden"
+                          />
+                        </div>
+                      </div>
+
+                      <label className="flex items-start gap-2 cursor-pointer text-xs text-amber-950 pt-1">
+                        <input
+                          type="checkbox"
+                          checked={skipWaTicket}
+                          onChange={(e) => setSkipWaTicket(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded-sm border-amber-400 text-amber-700 focus:ring-amber-600"
+                        />
+                        <span className="font-bold">
+                          Pasien sudah di klinik (tidak perlu kirim tiket WA)
+                        </span>
+                      </label>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {slots.map((s) => {
-                        const isSelected = selectedSlotStart === s.slot_start;
-                        const isDisabled = !s.available;
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
+                          <Clock className="h-4 w-4 text-klinik-primary" />
+                          <span>Pilih Tanggal & Sesi Jam (WITA)</span>
+                        </label>
+                        <input
+                          type="date"
+                          min={minDateStr}
+                          max={maxDateStr}
+                          value={selectedDate}
+                          onChange={(e) => setSelectedDate(e.target.value)}
+                          className="rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-semibold focus:border-klinik-primary focus:outline-hidden"
+                        />
+                      </div>
 
-                        return (
-                          <button
-                            key={s.slot_start}
-                            type="button"
-                            disabled={isDisabled}
-                            onClick={() => setSelectedSlotStart(s.slot_start)}
-                            className={`rounded-xl p-3 text-center border transition relative ${
-                              isSelected
-                                ? 'border-klinik-primary bg-klinik-primary text-white shadow-xs'
-                                : isDisabled
-                                ? 'border-gray-100 bg-gray-100 text-gray-400 cursor-not-allowed opacity-65'
-                                : 'border-gray-200 bg-white hover:border-klinik-primary hover:bg-emerald-50/30 text-gray-800'
-                            }`}
-                          >
-                            <div className="text-[11px] font-bold">
-                              {s.session_name || 'Sesi Praktek'}
-                            </div>
-                            <div className="text-sm font-black font-mono mt-0.5">
-                              {s.time_label}
-                            </div>
-                            <div className="text-[10px] mt-1 font-semibold">
-                              {isDisabled
-                                ? s.reason === 'BOOKED'
-                                  ? 'Sudah Terisi'
-                                  : 'Lewat Jam'
-                                : isSelected
-                                ? '✓ Dipilih'
-                                : 'Tersedia'}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
+                      {/* Quick 1-Tap Date Shortcuts */}
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {dateShortcuts.map((sc) => {
+                          const isActive = selectedDate === sc.dateStr;
+                          return (
+                            <button
+                              key={sc.label}
+                              type="button"
+                              onClick={() => setSelectedDate(sc.dateStr)}
+                              className={`rounded-xl py-1.5 px-2 text-center border transition ${
+                                isActive
+                                  ? 'border-klinik-primary bg-klinik-primary text-white shadow-2xs'
+                                  : 'border-gray-200 bg-white text-gray-700 hover:border-klinik-primary hover:bg-emerald-50/40'
+                              }`}
+                            >
+                              <div className="text-[11px] font-extrabold">{sc.label}</div>
+                              <div
+                                className={`text-[10px] ${
+                                  isActive ? 'text-emerald-100' : 'text-gray-400'
+                                }`}
+                              >
+                                {new Date(`${sc.dateStr}T12:00:00+08:00`).toLocaleDateString('id-ID', {
+                                  day: 'numeric',
+                                  month: 'short',
+                                })}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Slots buttons */}
+                      {isLoadingSlots ? (
+                        <div className="py-6 text-center text-xs text-gray-400 flex items-center justify-center gap-2">
+                          <Loader2 className="h-4 w-4 animate-spin text-klinik-primary" />
+                          <span>Memeriksa ketersediaan sesi...</span>
+                        </div>
+                      ) : slots.length === 0 ? (
+                        <div className="py-4 text-center text-xs text-gray-400">
+                          Tidak ada slot tersedia untuk tanggal ini.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {slots.map((s) => {
+                            const isSelected = selectedSlotStart === s.slot_start;
+                            const isDisabled = !s.available;
+
+                            return (
+                              <button
+                                key={s.slot_start}
+                                type="button"
+                                disabled={isDisabled}
+                                onClick={() => setSelectedSlotStart(s.slot_start)}
+                                className={`rounded-xl p-3 text-center border transition relative ${
+                                  isSelected
+                                    ? 'border-klinik-primary bg-klinik-primary text-white shadow-xs'
+                                    : isDisabled
+                                    ? 'border-gray-100 bg-gray-100 text-gray-400 cursor-not-allowed opacity-65'
+                                    : 'border-gray-200 bg-white hover:border-klinik-primary hover:bg-emerald-50/30 text-gray-800'
+                                }`}
+                              >
+                                <div className="text-[11px] font-bold">
+                                  {s.session_name || 'Sesi Praktek'}
+                                </div>
+                                <div className="text-sm font-black font-mono mt-0.5">
+                                  {s.time_label}
+                                </div>
+                                <div className="text-[10px] mt-1 font-semibold">
+                                  {isDisabled
+                                    ? s.reason === 'BOOKED'
+                                      ? 'Sudah Terisi'
+                                      : 'Lewat Jam'
+                                    : isSelected
+                                    ? '✓ Dipilih'
+                                    : 'Tersedia'}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -990,46 +1152,88 @@ export default function ManualBookingModal({
                   </div>
                 )}
 
-                {/* Catatan Keluhan Pasien */}
-                <div className="pt-1">
-                  <label className="text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
-                    <FileText className="h-3.5 w-3.5 text-gray-400" />
-                    <span>Catatan Keluhan / Instruksi Praktisi</span>
-                  </label>
+                {/* Catatan Keluhan Pasien (+ Toggle Keluhan Baru vs Lanjutan untuk Pasien Lama) */}
+                <div className="pt-1 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
+                      <FileText className="h-3.5 w-3.5 text-gray-400" />
+                      <span>Catatan Keluhan / Fokus Kunjungan Ini</span>
+                    </label>
+                    {(bookingTab === 'EXISTING' || selectedPatientId) && (
+                      <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComplaintMode('keluhan_baru');
+                            setComplaintSummary('');
+                          }}
+                          className={`rounded-md px-2.5 py-1 font-bold transition ${
+                            complaintMode === 'keluhan_baru'
+                              ? 'bg-emerald-700 text-white'
+                              : 'text-gray-600 hover:bg-gray-100'
+                          }`}
+                        >
+                          Keluhan Baru / Berbeda
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComplaintMode('lanjutan');
+                            if (!complaintSummary.trim() && rememberedLastComplaint) {
+                              setComplaintSummary(rememberedLastComplaint);
+                            }
+                          }}
+                          className={`rounded-md px-2.5 py-1 font-bold transition ${
+                            complaintMode === 'lanjutan'
+                              ? 'bg-teal-700 text-white'
+                              : 'text-gray-600 hover:bg-gray-100'
+                          }`}
+                        >
+                          Lanjutan Keluhan Sebelumnya
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <textarea
                     rows={2}
                     value={complaintSummary}
                     onChange={(e) => setComplaintSummary(e.target.value)}
-                    placeholder="Contoh: Evaluasi pinggang sesi ke-2 / datang jam 16.00"
+                    placeholder={
+                      complaintMode === 'keluhan_baru'
+                        ? 'Ketik keluhan baru untuk kunjungan ini...'
+                        : 'Contoh: Evaluasi pinggang sesi ke-2 / datang jam 16.00'
+                    }
                     className="w-full rounded-xl border border-gray-200 p-2.5 text-xs focus:border-klinik-primary focus:outline-hidden focus:ring-1 focus:ring-klinik-primary"
                   />
                 </div>
 
-                {/* Checkbox Kirim WA Notifikasi */}
-                <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-3">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={sendWa}
-                      onChange={(e) => setSendWa(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 rounded-sm border-gray-300 text-klinik-primary focus:ring-klinik-primary"
-                    />
-                    <div className="text-xs">
-                      <span className="font-bold text-blue-950 flex items-center gap-1">
-                        <Send className="h-3 w-3 text-blue-600" />
-                        Kirim tiket konfirmasi jadwal langsung via WhatsApp
-                      </span>
-                      <p className="text-[11px] text-blue-800/80 mt-0.5">
-                        Tiket konfirmasi langsung dikirim ke WhatsApp pasien saat disimpan. Pengingat otomatis H-1 & H-2 jam tetap dijadwalkan untuk semua booking aktif.
-                      </p>
-                    </div>
-                  </label>
-                </div>
+                {/* Checkbox Kirim WA Notifikasi (disembunyikan jika skipWaTicket aktif) */}
+                {!(isUrgentMode && skipWaTicket) && (
+                  <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-3">
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={sendWa}
+                        onChange={(e) => setSendWa(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded-sm border-gray-300 text-klinik-primary focus:ring-klinik-primary"
+                      />
+                      <div className="text-xs">
+                        <span className="font-bold text-blue-950 flex items-center gap-1">
+                          <Send className="h-3 w-3 text-blue-600" />
+                          Kirim tiket konfirmasi jadwal langsung via WhatsApp
+                        </span>
+                        <p className="text-[11px] text-blue-800/80 mt-0.5">
+                          Tiket konfirmasi langsung dikirim ke WhatsApp pasien saat disimpan. Pengingat otomatis H-1 & H-2 jam tetap dijadwalkan untuk semua booking aktif.
+                        </p>
+                      </div>
+                    </label>
+                  </div>
+                )}
               </form>
             </div>
 
             {/* Footer Actions */}
-            <div className="flex items-center justify-end gap-2.5 border-t border-gray-100 px-6 py-4 bg-gray-50/50 rounded-b-2xl">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 px-6 py-4 bg-gray-50/50 rounded-b-2xl">
               <button
                 type="button"
                 onClick={onClose}
@@ -1043,22 +1247,36 @@ export default function ManualBookingModal({
                 form="manual-booking-form"
                 disabled={
                   isSubmitting ||
-                  !selectedSlotStart ||
+                  (!isUrgentMode && !selectedSlotStart) ||
+                  (isUrgentMode && (!selectedDate || !customTimeWita)) ||
                   (bookingTab === 'EXISTING' && !selectedPatientId)
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-klinik-primary px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-klinik-primaryLight transition disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 bg-white px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-50 transition disabled:opacity-50"
               >
                 {isSubmitting ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Menyimpan...</span>
-                  </>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <>
-                    <Check className="h-3.5 w-3.5" />
-                    <span>Simpan & Buat Jadwal</span>
-                  </>
+                  <Check className="h-3.5 w-3.5" />
                 )}
+                <span>Simpan Jadwal</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => submitManualBooking(true)}
+                disabled={
+                  isSubmitting ||
+                  (!isUrgentMode && !selectedSlotStart) ||
+                  (isUrgentMode && (!selectedDate || !customTimeWita)) ||
+                  (bookingTab === 'EXISTING' && !selectedPatientId)
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-klinik-primary px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-klinik-primaryLight transition disabled:opacity-50"
+              >
+                {isSubmitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FolderOpen className="h-3.5 w-3.5 text-klinik-gold" />
+                )}
+                <span>Simpan & Langsung Buka Rekam Medis (EMR)</span>
               </button>
             </div>
           </>

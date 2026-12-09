@@ -31,12 +31,14 @@ import {
   Brain,
   CalendarDays,
   Database,
+  Zap,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime, getWITAParts } from '@/lib/utils/timezone';
 import { getTrafficSourceBadge } from '@/lib/utils/utm';
 import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
 import { resolveClinicDomain, type ClinicDomain } from '@/lib/clinic/dual-clinic';
+import { isUrgentAppointmentNotes } from '@/lib/appointments/urgent-override';
 import {
   computeAppointmentVisitSequenceMap,
   extractCleanComplaint,
@@ -154,8 +156,9 @@ export default function AdminDashboardPage() {
   const [modalAmountPaid, setModalAmountPaid] = useState<number>(150000);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
-  // Manual booking, follow-up booking, and edit modals
+  // Manual booking, urgent booking, follow-up booking, and edit modals
   const [isManualBookingOpen, setIsManualBookingOpen] = useState(false);
+  const [manualBookingUrgentDefault, setManualBookingUrgentDefault] = useState(false);
   const [editingAppointment, setEditingAppointment] = useState<AppointmentRecord | null>(null);
   const [followUpPatient, setFollowUpPatient] = useState<PreselectedRepeatPatient | null>(null);
 
@@ -1042,11 +1045,26 @@ export default function AdminDashboardPage() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setIsManualBookingOpen(true)}
+                onClick={() => {
+                  setManualBookingUrgentDefault(false);
+                  setIsManualBookingOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-klinik-primary px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-klinik-primaryLight transition"
               >
                 <Plus className="h-4 w-4 text-klinik-gold" />
                 <span>+ Tambah Jadwal Manual</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setManualBookingUrgentDefault(true);
+                  setIsManualBookingOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500 bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-white shadow-xs hover:bg-amber-600 transition"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span>+ Pasien Urgent / Di Luar Jadwal</span>
               </button>
 
               {/* Filter pills */}
@@ -1136,7 +1154,8 @@ export default function AdminDashboardPage() {
                     const totalActiveVisitsForPatient = visitSeq?.totalVisits || 1;
                     const cleanComplaint = extractCleanComplaint({ appointmentNotes: appt.notes });
                     const apptDomain = getAppointmentDomain(appt);
-                    const patientDetailHref = `/admin/clinic/${apptDomain}/patients/${appt.patient_id}`;
+                    const isUrgentAppt = isUrgentAppointmentNotes(appt.notes);
+                    const patientDetailHref = `/admin/clinic/${apptDomain}/patients/${appt.patient_id}?appointmentId=${appt.id}`;
 
                     const isOverlapping = isAllTodayWorkspace && overlappingTodayIds.has(appt.id);
 
@@ -1185,8 +1204,14 @@ export default function AdminDashboardPage() {
                               </span>
                             )}
                           </Link>
-                          {((visitSeq && visitSeq.visitNumber >= 2) || sessionPkgMeta.isPackageSession) && (
+                          {((visitSeq && visitSeq.visitNumber >= 2) || sessionPkgMeta.isPackageSession || isUrgentAppt) && (
                             <div className="flex flex-wrap items-center gap-1 mt-1">
+                              {isUrgentAppt && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 border border-amber-400 px-2 py-0.5 text-[9px] font-black text-amber-950">
+                                  <Zap className="h-2.5 w-2.5 text-amber-700" />
+                                  <span>URGENT / DI LUAR JADWAL</span>
+                                </span>
+                              )}
                               {visitSeq && visitSeq.visitNumber >= 2 && (
                                 <span className="inline-flex items-center rounded-full bg-teal-100 border border-teal-300 px-2 py-0.5 text-[9px] font-extrabold text-teal-900">
                                   Sesi ke-{visitSeq.visitNumber}
@@ -1694,11 +1719,15 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
-      {/* Manual Booking Modal */}
+      {/* Manual Booking Modal (Reguler / Urgent Jam Bebas) */}
       <ManualBookingModal
         isOpen={isManualBookingOpen}
         activeWorkspace={activeDirectoryDomain}
-        onClose={() => setIsManualBookingOpen(false)}
+        defaultUrgentMode={manualBookingUrgentDefault}
+        onClose={() => {
+          setIsManualBookingOpen(false);
+          setManualBookingUrgentDefault(false);
+        }}
         onSuccess={() => {
           fetchDashboardData();
         }}

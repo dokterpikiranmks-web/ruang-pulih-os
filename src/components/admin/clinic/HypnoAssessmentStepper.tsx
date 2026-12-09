@@ -29,6 +29,10 @@ export interface HypnoStepperPayload {
 
 interface HypnoAssessmentStepperProps {
   initialData?: Partial<HypnoStepperPayload> | null;
+  appointmentPrefill?: {
+    complaint?: string | null;
+    complaintMode?: 'keluhan_baru' | 'lanjutan' | null;
+  } | null;
   masterProfilePrefill?: {
     vakog_dominant?: VakogDominant | null;
     safe_place_description?: string | null;
@@ -112,6 +116,7 @@ function getSudsBadgeStyle(suds: number): string {
 
 export default function HypnoAssessmentStepper({
   initialData,
+  appointmentPrefill,
   masterProfilePrefill,
   isLocked = false,
   isSaving = false,
@@ -122,6 +127,8 @@ export default function HypnoAssessmentStepper({
   const [autoSaveMsg, setAutoSaveMsg] = useState<string | null>(null);
 
   // Step 1: Client Verbatim & Target
+  const [visitChiefComplaint, setVisitChiefComplaint] = useState('');
+  const [complaintMode, setComplaintMode] = useState<'keluhan_baru' | 'lanjutan'>('keluhan_baru');
   const [verbatimComplaint, setVerbatimComplaint] = useState('');
   const [categories, setCategories] = useState<string[]>([]);
   const [sudsPre, setSudsPre] = useState<number>(7);
@@ -150,6 +157,12 @@ export default function HypnoAssessmentStepper({
     const mind = initialData?.mind_profile_json;
     const safety = initialData?.safety_screening_json;
 
+    setVisitChiefComplaint(
+      intake?.visit_chief_complaint || appointmentPrefill?.complaint || ''
+    );
+    setComplaintMode(
+      intake?.complaint_mode || appointmentPrefill?.complaintMode || 'keluhan_baru'
+    );
     setVerbatimComplaint(intake?.verbatim_complaint || '');
     setCategories(Array.isArray(intake?.categories) ? intake.categories : []);
     setSudsPre(typeof intake?.suds_pre === 'number' ? intake.suds_pre : 7);
@@ -179,10 +192,12 @@ export default function HypnoAssessmentStepper({
     setSafeForChtConfirmed(
       contraList.length === 0 ? (safety?.safe_for_cht_confirmed ?? true) : false
     );
-  }, [initialData, masterProfilePrefill]);
+  }, [initialData, appointmentPrefill, masterProfilePrefill]);
 
   const buildPayload = (): HypnoStepperPayload => ({
     client_intake_json: {
+      visit_chief_complaint: visitChiefComplaint.trim() || undefined,
+      complaint_mode: complaintMode,
       verbatim_complaint: verbatimComplaint.trim(),
       categories,
       suds_pre: sudsPre,
@@ -289,6 +304,46 @@ export default function HypnoAssessmentStepper({
         {/* LANGKAH 1 — SUARA ASLI KLIEN & TARGET HASIL */}
         {step === 1 && (
           <div className="space-y-4">
+            {/* 0. Judul Keluhan Spesifik Kunjungan Ini + Mode Keluhan Baru vs Lanjutan */}
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-extrabold text-indigo-950">
+                  Judul Keluhan Utama Kunjungan Ini
+                </label>
+                <div className="inline-flex rounded-lg border border-indigo-200 bg-white p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setComplaintMode('keluhan_baru')}
+                    className={`rounded-md px-2.5 py-1 font-bold transition ${
+                      complaintMode === 'keluhan_baru'
+                        ? 'bg-indigo-700 text-white'
+                        : 'text-indigo-900 hover:bg-indigo-50'
+                    }`}
+                  >
+                    Kunjungan Keluhan Baru (Berbeda)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setComplaintMode('lanjutan')}
+                    className={`rounded-md px-2.5 py-1 font-bold transition ${
+                      complaintMode === 'lanjutan'
+                        ? 'bg-violet-700 text-white'
+                        : 'text-indigo-900 hover:bg-indigo-50'
+                    }`}
+                  >
+                    Lanjutan Keluhan Sebelumnya
+                  </button>
+                </div>
+              </div>
+              <input
+                type="text"
+                value={visitChiefComplaint}
+                onChange={(e) => setVisitChiefComplaint(e.target.value)}
+                placeholder="Contoh: Asam lambung & susah tidur pasca beban kerja / Cemas naik pesawat"
+                className="w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-gray-900 focus:border-indigo-600 focus:outline-hidden"
+              />
+            </div>
+
             <div className="space-y-1.5">
               <label className="block text-xs font-extrabold text-gray-800">
                 1. Keluhan Inti dalam Kata-Kata Klien Sendiri (Verbatim)

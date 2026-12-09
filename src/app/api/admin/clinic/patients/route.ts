@@ -9,6 +9,10 @@ import {
   type ClinicDomain,
 } from '@/lib/clinic/dual-clinic';
 import {
+  getEncounterComplaintSummary,
+  getEncounterCompletionBadges,
+} from '@/lib/clinic/encounters';
+import {
   buildPhoneSearchVariants,
   extractCleanComplaint,
   isAppointmentCancelled,
@@ -16,6 +20,15 @@ import {
 import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
 
 export const dynamic = 'force-dynamic';
+
+export interface ClinicDirectoryRecentVisit {
+  encounter_id: string;
+  visit_number: number;
+  encounter_date: string;
+  complaint_summary: string;
+  has_ai_protocol: boolean;
+  status: 'DRAFT' | 'SIGNED_LOCKED';
+}
 
 export interface ClinicDirectoryPatientItem {
   id: string;
@@ -39,6 +52,7 @@ export interface ClinicDirectoryPatientItem {
     anchor_cue?: string | null;
   };
   latest_encounter_status: 'DRAFT' | 'SIGNED_LOCKED' | null;
+  recent_visits: ClinicDirectoryRecentVisit[];
   created_at: string;
   is_fallback_legacy: boolean;
 }
@@ -197,6 +211,7 @@ async function buildLegacyFallbackDirectory(
         post: null,
       },
       latest_encounter_status: latestAppt?.status === 'COMPLETED' ? 'SIGNED_LOCKED' : 'DRAFT',
+      recent_visits: [],
       created_at: pt.created_at,
       is_fallback_legacy: true,
     });
@@ -366,8 +381,12 @@ export async function GET(request: Request) {
         const subj = (latestEnc?.subjective_json || {}) as Record<string, unknown>;
         const obj = (latestEnc?.objective_json || {}) as Record<string, unknown>;
 
+        const rawEncSummary = latestEnc ? getEncounterComplaintSummary(domain, latestEnc) : '';
+        const isGenericPlaceholder =
+          !rawEncSummary || rawEncSummary === 'Asesmen Totok Saraf';
         lastSummary =
-          parseStringField(subj, ['chief_complaint', 'keluhan_utama', 'location', 'summary']) ||
+          (!isGenericPlaceholder ? rawEncSummary : '') ||
+          parseStringField(subj, ['visit_chief_complaint', 'chief_complaint', 'keluhan_utama', 'location', 'summary']) ||
           extractCleanComplaint({ appointmentNotes: latestAppt?.notes }) ||
           pt.occupation_posture ||
           'Belum ada catatan kunjungan Totok Saraf';
@@ -403,8 +422,12 @@ export async function GET(request: Request) {
         }
       } else {
         const intake = (latestEnc?.client_intake_json || {}) as Record<string, unknown>;
+        const rawEncSummary = latestEnc ? getEncounterComplaintSummary(domain, latestEnc) : '';
+        const isGenericPlaceholder =
+          !rawEncSummary || rawEncSummary === 'Asesmen Hipnoterapi Klinis';
         lastSummary =
-          parseStringField(intake, ['verbatim_complaint', 'keluhan_verbatim', 'category', 'target_outcome']) ||
+          (!isGenericPlaceholder ? rawEncSummary : '') ||
+          parseStringField(intake, ['visit_chief_complaint', 'verbatim_complaint', 'keluhan_verbatim', 'category', 'target_outcome']) ||
           extractCleanComplaint({ appointmentNotes: latestAppt?.notes }) ||
           pt.life_role_occupation ||
           'Belum ada catatan kunjungan Hipnoterapi';
@@ -438,6 +461,18 @@ export async function GET(request: Request) {
         }
       }
 
+      const recentVisits: ClinicDirectoryRecentVisit[] = ptEncs.slice(0, 3).map((enc) => {
+        const compBadges = getEncounterCompletionBadges(domain, enc);
+        return {
+          encounter_id: enc.id,
+          visit_number: Number(enc.visit_number || 1),
+          encounter_date: enc.encounter_date || enc.created_at,
+          complaint_summary: getEncounterComplaintSummary(domain, enc),
+          has_ai_protocol: compBadges.hasAiStage2 || compBadges.hasAiStage1,
+          status: enc.status === 'SIGNED_LOCKED' ? 'SIGNED_LOCKED' : 'DRAFT',
+        };
+      });
+
       return {
         id: pt.id,
         legacy_patient_id: pt.legacy_patient_id || null,
@@ -453,6 +488,7 @@ export async function GET(request: Request) {
         last_progress_label: lastProgressLabel,
         last_progress_metric: metric,
         latest_encounter_status: latestEnc?.status || null,
+        recent_visits: recentVisits,
         created_at: pt.created_at,
         is_fallback_legacy: false,
       };

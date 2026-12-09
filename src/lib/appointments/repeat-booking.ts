@@ -79,6 +79,7 @@ export interface ParsedSessionPackageMeta {
 const SESSION_PACKAGE_TAG_REGEX = /\[Sesi\s+ke-(\d+)(?:\s*\|\s*([^\]]+))?\]\s*/i;
 const CANCELLED_TAG_REGEX = /\[DIBATALKAN\]\s*/gi;
 const INTAKE_AI_TAG_REGEX = /\[Intake\s+AI[^\]]*\]\s*/gi;
+const URGENT_AND_MODE_TAG_REGEX = /\[(URGENT\s*\/\s*DI\s*LUAR\s*JADWAL|KELUHAN_BARU|LANJUTAN)\]\s*/gi;
 
 /**
  * Determines whether an appointment is effectively cancelled (does not count toward active visits).
@@ -181,6 +182,7 @@ export function extractCleanComplaint(input: {
   const cleanFromNotes = stripSessionPackageTag(stripServiceMetaTag(input.appointmentNotes))
     .replace(CANCELLED_TAG_REGEX, '')
     .replace(INTAKE_AI_TAG_REGEX, '')
+    .replace(URGENT_AND_MODE_TAG_REGEX, '')
     .trim();
 
   if (cleanFromNotes && cleanFromNotes.toLowerCase() !== 'asesmen langsung di klinik') {

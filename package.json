@@ -19,7 +19,8 @@
     "test:clinic-emr": "tsx scripts/test-clinic-stepper-emr.mjs",
     "test:v3-ai": "tsx scripts/test-v3-ai-pipeline.mjs",
     "test:v3-phase-d": "tsx scripts/test-v3-phase-d.mjs",
-    "test:all": "tsx scripts/test-phase1.mjs && tsx scripts/test-phase2.mjs && tsx scripts/test-phase3.mjs && tsx scripts/test-phase4.mjs && tsx scripts/test-pixel-utm.mjs && tsx scripts/test-wa-bot.mjs && tsx scripts/test-clinical-ai.mjs && tsx scripts/test-repeat-booking.mjs && tsx scripts/test-dual-clinic.mjs && tsx scripts/test-clinic-stepper-emr.mjs && tsx scripts/test-v3-ai-pipeline.mjs && tsx scripts/test-v3-phase-d.mjs"
+    "test:urgent-history": "tsx scripts/test-urgent-and-visit-history.mjs",
+    "test:all": "tsx scripts/test-phase1.mjs && tsx scripts/test-phase2.mjs && tsx scripts/test-phase3.mjs && tsx scripts/test-phase4.mjs && tsx scripts/test-pixel-utm.mjs && tsx scripts/test-wa-bot.mjs && tsx scripts/test-clinical-ai.mjs && tsx scripts/test-repeat-booking.mjs && tsx scripts/test-dual-clinic.mjs && tsx scripts/test-clinic-stepper-emr.mjs && tsx scripts/test-v3-ai-pipeline.mjs && tsx scripts/test-v3-phase-d.mjs && tsx scripts/test-urgent-and-visit-history.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",

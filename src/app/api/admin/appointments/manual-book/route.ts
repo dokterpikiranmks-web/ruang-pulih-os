@@ -22,6 +22,10 @@ import {
 import { buildPreVisitReminderInserts } from '@/lib/wa/reminders';
 import { deliverBookingTicketWithFallback } from '@/lib/wa/ticket-delivery';
 import { syncAppointmentToDualClinic } from '@/lib/clinic/dual-clinic';
+import {
+  encodeUrgentAndComplaintModeNotes,
+  resolveUrgentWitaTimestamp,
+} from '@/lib/appointments/urgent-override';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,7 +53,12 @@ const ManualBookSchema = z
       ])
       .default('SINGLE_150K'),
     session_format: z.enum(['OFFLINE', 'ONLINE']).optional().default('OFFLINE'),
-    slot_start: z.string().min(10, 'Waktu slot tidak valid'),
+    slot_start: z.string().optional().nullable(),
+    is_urgent_override: z.boolean().optional().default(false),
+    custom_date_wita: z.string().optional().nullable(),
+    custom_time_wita: z.string().optional().nullable(),
+    skip_wa_ticket: z.boolean().optional().default(false),
+    complaint_mode: z.enum(['keluhan_baru', 'lanjutan']).optional().default('keluhan_baru'),
     send_wa_notification: z.boolean().optional().default(true),
     is_package_session: z.boolean().optional().default(false),
     package_note: z.string().max(160).optional().nullable(),
@@ -57,7 +66,17 @@ const ManualBookSchema = z
   .refine((data) => Boolean(data.whatsapp || data.wa_number), {
     message: 'Nomor WhatsApp wajib diisi.',
     path: ['whatsapp'],
-  });
+  })
+  .refine(
+    (data) =>
+      data.is_urgent_override
+        ? Boolean(data.custom_time_wita && data.custom_time_wita.trim().length >= 4)
+        : Boolean(data.slot_start && data.slot_start.trim().length >= 10),
+    {
+      message: 'Jam WITA (custom_time_wita) wajib diisi untuk mode Urgent, atau pilih slot jadwal reguler.',
+      path: ['slot_start'],
+    }
+  );
 
 export async function POST(request: Request) {
   try {
@@ -65,20 +84,42 @@ export async function POST(request: Request) {
     const payload = ManualBookSchema.parse(json);
     const rawWhatsapp = payload.whatsapp || payload.wa_number || '';
 
-    // 1. Validate & calculate slot_end in WITA
-    const slotStartDate = new Date(payload.slot_start);
-    if (isNaN(slotStartDate.getTime())) {
-      return NextResponse.json(
-        { error: 'Format tanggal/jam slot tidak valid.', code: 'INVALID_DATE' },
-        { status: 400 }
-      );
+    // 1. Validate & calculate slot_start / slot_end in WITA
+    const isUrgentOverride = Boolean(payload.is_urgent_override);
+    let effectiveSlotStartIso = (payload.slot_start || '').trim();
+    let slotStartDate: Date;
+
+    if (isUrgentOverride) {
+      const resolvedTime = resolveUrgentWitaTimestamp({
+        customDateWita: payload.custom_date_wita,
+        customTimeWita: payload.custom_time_wita,
+        fallbackSlotStart: payload.slot_start,
+      });
+      if (!resolvedTime.ok) {
+        return NextResponse.json(
+          { error: resolvedTime.error, code: 'INVALID_URGENT_DATETIME' },
+          { status: 400 }
+        );
+      }
+      effectiveSlotStartIso = resolvedTime.slotStartIso;
+      slotStartDate = resolvedTime.slotStartDate;
+    } else {
+      slotStartDate = new Date(effectiveSlotStartIso);
+      if (isNaN(slotStartDate.getTime())) {
+        return NextResponse.json(
+          { error: 'Format tanggal/jam slot tidak valid.', code: 'INVALID_DATE' },
+          { status: 400 }
+        );
+      }
     }
 
     const serviceKey = payload.package_type as ServicePackageKey;
     const serviceDef = SERVICE_PACKAGE_CATALOG[serviceKey];
     const sessionFormat: SessionFormat =
       serviceDef.category === 'HIPNOTERAPI' ? payload.session_format : 'OFFLINE';
-    const durationMinutes = inferSlotDurationMinutes(slotStartDate, serviceKey);
+    const durationMinutes = isUrgentOverride
+      ? serviceDef.defaultDurationMinutes
+      : inferSlotDurationMinutes(slotStartDate, serviceKey);
 
     const slotEndDate = new Date(slotStartDate.getTime() + durationMinutes * 60 * 1000);
     const slotEndParts = getWITAParts(slotEndDate);
@@ -93,16 +134,18 @@ export async function POST(request: Request) {
 
     const admin = createAdminClient();
 
-    // 2. Real-time Slot Overlap Protection (prevents double-booking even on overlapping sessions)
-    const hasCollision = await hasActiveSlotCollision(admin, payload.slot_start, slotEndIso);
-    if (hasCollision) {
-      return NextResponse.json(
-        {
-          error: 'Slot sesi ini sudah terisi pasien lain. Pilih tanggal atau sesi lain.',
-          code: 'SLOT_ALREADY_BOOKED',
-        },
-        { status: 409 }
-      );
+    // 2. Real-time Slot Overlap Protection (skipped ONLY when authenticated admin sets is_urgent_override = true)
+    if (!isUrgentOverride) {
+      const hasCollision = await hasActiveSlotCollision(admin, effectiveSlotStartIso, slotEndIso);
+      if (hasCollision) {
+        return NextResponse.json(
+          {
+            error: 'Slot sesi ini sudah terisi pasien lain. Pilih tanggal atau sesi lain.',
+            code: 'SLOT_ALREADY_BOOKED',
+          },
+          { status: 409 }
+        );
+      }
     }
 
     // 3. Anti-Duplicate Patient Resolution (explicit patient_id OR normalized WA 628...)
@@ -135,7 +178,7 @@ export async function POST(request: Request) {
       payload.package_note?.trim() ||
       (isPackageSession ? `Paket 3 Sesi — Sesi ke-${visitNumber} (Sudah Lunas)` : null);
 
-    const taggedNotes = encodeRepeatBookingNotes({
+    const baseTaggedNotes = encodeRepeatBookingNotes({
       complaintSummary: payload.complaint_summary || null,
       serviceKey,
       sessionFormat,
@@ -143,30 +186,71 @@ export async function POST(request: Request) {
       isPackageSession,
       packageNote: resolvedPackageNote,
     });
+    const taggedNotes = encodeUrgentAndComplaintModeNotes(baseTaggedNotes, {
+      isUrgentOverride,
+      complaintMode: payload.complaint_mode,
+    });
 
-    // 5. Insert Appointment with DB-safe package_type & anti-double-booking index
-    const { data: appointment, error: apptError } = await admin
-      .from('appointments')
-      .insert({
-        patient_id: patientId,
-        lead_id: null,
-        slot_start: payload.slot_start,
-        slot_end: slotEndIso,
-        package_type: toDbPackageType(serviceKey),
-        status: 'CONFIRMED',
-        amount_paid_idr: 0,
-        notes: taggedNotes,
-        utm_source: visitNumber >= 2 ? 'Repeat Pasien' : 'Manual WA',
-        utm_campaign: visitNumber >= 2 ? 'admin_followup' : 'admin_panel',
-      })
-      .select('id, patient_id, slot_start, slot_end, package_type, status, notes, created_at')
-      .single();
+    // 5. Insert Appointment (for urgent override, offset seconds by +1..+59 if exact-second idx_unique_active_slot collides)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let appointment: any = null;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let apptError: any = null;
+    let finalSlotStartIso = effectiveSlotStartIso;
+    const maxAttempts = isUrgentOverride ? 15 : 1;
 
-    if (apptError) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0) {
+        const offsetDate = new Date(slotStartDate.getTime() + attempt * 1000);
+        const p = getWITAParts(offsetDate);
+        finalSlotStartIso = createWITAISOString(p.year, p.month, p.day, p.hour, p.minute, p.second);
+      }
+
+      const res = await admin
+        .from('appointments')
+        .insert({
+          patient_id: patientId,
+          lead_id: null,
+          slot_start: finalSlotStartIso,
+          slot_end: slotEndIso,
+          package_type: toDbPackageType(serviceKey),
+          status: 'CONFIRMED',
+          amount_paid_idr: 0,
+          notes: taggedNotes,
+          utm_source: isUrgentOverride
+            ? 'Urgent / Walk-in'
+            : visitNumber >= 2
+            ? 'Repeat Pasien'
+            : 'Manual WA',
+          utm_campaign: isUrgentOverride
+            ? 'admin_urgent_override'
+            : visitNumber >= 2
+            ? 'admin_followup'
+            : 'admin_panel',
+        })
+        .select('id, patient_id, slot_start, slot_end, package_type, status, notes, created_at')
+        .single();
+
+      appointment = res.data;
+      apptError = res.error;
+
+      if (!apptError && appointment) break;
+
+      const isUniqueViolation =
+        apptError?.code === '23505' ||
+        apptError?.message?.includes('idx_unique_active_slot') ||
+        apptError?.message?.toLowerCase().includes('unique');
+
+      if (!isUrgentOverride || !isUniqueViolation) {
+        break;
+      }
+    }
+
+    if (apptError || !appointment) {
       if (
-        apptError.code === '23505' ||
-        apptError.message?.includes('idx_unique_active_slot') ||
-        apptError.message?.toLowerCase().includes('unique')
+        apptError?.code === '23505' ||
+        apptError?.message?.includes('idx_unique_active_slot') ||
+        apptError?.message?.toLowerCase().includes('unique')
       ) {
         return NextResponse.json(
           {
@@ -179,13 +263,14 @@ export async function POST(request: Request) {
 
       console.error('[Admin Manual Book] Insert appointment error:', apptError);
       return NextResponse.json(
-        { error: 'Gagal menyimpan reservasi jadwal.', details: apptError.message },
+        { error: 'Gagal menyimpan reservasi jadwal.', details: apptError?.message },
         { status: 500 }
       );
     }
 
     const appointmentId = appointment.id;
     const nowMs = Date.now();
+    const effectiveSendWa = !payload.skip_wa_ticket && payload.send_wa_notification;
 
     // 5b. Dual-Clinic V3 Auto-Routing & Isolated Domain Patient Sync (fail-safe if migration 008 not yet applied)
     const dualClinicSync = await syncAppointmentToDualClinic(admin, {
@@ -197,33 +282,37 @@ export async function POST(request: Request) {
       serviceKey,
       packageType: toDbPackageType(serviceKey),
       notes: taggedNotes,
-      slotStart: payload.slot_start,
+      slotStart: finalSlotStartIso,
     });
     const gmapsUrl =
       process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
       process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
       'https://maps.google.com/?q=Ruang+Pulih+Makassar';
 
-    // 6. Enqueue H_MINUS_1 & H_MINUS_2H reminders
-    const preVisitReminders = buildPreVisitReminderInserts({
-      appointmentId,
-      patientId,
-      fullName: resolvedName,
-      slotStart: payload.slot_start,
-      serviceCategory: serviceDef.category,
-      sessionFormat,
-      packageType: toDbPackageType(serviceKey),
-      notes: taggedNotes,
-      nowMs,
-      gmapsUrl,
-      hasBookingTicket: payload.send_wa_notification,
-    });
+    // 6. Enqueue H_MINUS_1 & H_MINUS_2H reminders (only if appointment is in the future and not walk-in skip)
+    const isFutureAppointment = slotStartDate.getTime() > nowMs + 30 * 60 * 1000;
+    const preVisitReminders =
+      !payload.skip_wa_ticket && isFutureAppointment
+        ? buildPreVisitReminderInserts({
+            appointmentId,
+            patientId,
+            fullName: resolvedName,
+            slotStart: finalSlotStartIso,
+            serviceCategory: serviceDef.category,
+            sessionFormat,
+            packageType: toDbPackageType(serviceKey),
+            notes: taggedNotes,
+            nowMs,
+            gmapsUrl,
+            hasBookingTicket: effectiveSendWa,
+          })
+        : [];
 
     if (preVisitReminders.length > 0) {
       await admin.from('wa_queue').insert(preVisitReminders);
     }
 
-    // 7. Synchronous awaited digital booking ticket delivery + honest wa_delivery status
+    // 7. Synchronous awaited digital booking ticket delivery + honest wa_delivery status (skipped if skip_wa_ticket=true)
     const waDelivery = await deliverBookingTicketWithFallback({
       admin,
       appointmentId,
@@ -232,26 +321,31 @@ export async function POST(request: Request) {
       whatsapp: normalizedPhone,
       magicToken,
       pinLast4,
-      slotStart: payload.slot_start,
+      slotStart: finalSlotStartIso,
       serviceKey,
       sessionFormat,
       notes: taggedNotes,
       isPackageSession,
       packageNote: resolvedPackageNote,
       visitNumber,
-      sendWaNotification: payload.send_wa_notification,
+      sendWaNotification: effectiveSendWa,
     });
 
     return NextResponse.json(
       {
         success: true,
+        appointment_id: appointmentId,
         appointment: {
           ...appointment,
           clinic_domain: dualClinicSync.clinicDomain,
           domain_patient_id: dualClinicSync.domainPatientId,
         },
         clinic_domain: dualClinicSync.clinicDomain,
+        domain_patient_id: dualClinicSync.domainPatientId,
         domain_mrn: dualClinicSync.mrn,
+        is_urgent_override: isUrgentOverride,
+        complaint_mode: payload.complaint_mode,
+        skip_wa_ticket: Boolean(payload.skip_wa_ticket),
         visit_number: visitNumber,
         is_package_session: isPackageSession,
         package_note: resolvedPackageNote,

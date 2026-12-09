@@ -31,6 +31,10 @@ export interface TotokStepperPayload {
 
 interface TotokAssessmentStepperProps {
   initialData?: Partial<TotokStepperPayload> | null;
+  appointmentPrefill?: {
+    complaint?: string | null;
+    complaintMode?: 'keluhan_baru' | 'lanjutan' | null;
+  } | null;
   masterProfilePrefill?: {
     occupation_posture?: string | null;
     allergies_json?: unknown;
@@ -158,6 +162,7 @@ function parseMasterMedicalHistory(raw: unknown): string {
 
 export default function TotokAssessmentStepper({
   initialData,
+  appointmentPrefill,
   masterProfilePrefill,
   isLocked = false,
   isSaving = false,
@@ -168,6 +173,8 @@ export default function TotokAssessmentStepper({
   const [autoSaveMsg, setAutoSaveMsg] = useState<string | null>(null);
 
   // Step 1: Subjective
+  const [visitChiefComplaint, setVisitChiefComplaint] = useState<string>('');
+  const [complaintMode, setComplaintMode] = useState<'keluhan_baru' | 'lanjutan'>('keluhan_baru');
   const [locations, setLocations] = useState<string[]>([]);
   const [side, setSide] = useState<'Kiri' | 'Kanan' | 'Keduanya'>('Keduanya');
   const [sensations, setSensations] = useState<string[]>([]);
@@ -210,6 +217,12 @@ export default function TotokAssessmentStepper({
     const masterAllergy = parseMasterAllergies(masterProfilePrefill?.allergies_json);
     const masterHist = parseMasterMedicalHistory(masterProfilePrefill?.medical_history_json);
 
+    setVisitChiefComplaint(
+      subj?.visit_chief_complaint || appointmentPrefill?.complaint || ''
+    );
+    setComplaintMode(
+      subj?.complaint_mode || appointmentPrefill?.complaintMode || 'keluhan_baru'
+    );
     setLocations(Array.isArray(subj?.locations) ? subj.locations : []);
     setSide(subj?.side || 'Keduanya');
     setSensations(Array.isArray(subj?.sensations) ? subj.sensations : []);
@@ -242,19 +255,24 @@ export default function TotokAssessmentStepper({
     );
     setAvgSleepHours(life?.avg_sleep_hours || '6–7 jam');
     setPractitionerNote(life?.practitioner_note || '');
-  }, [initialData, masterProfilePrefill]);
+  }, [initialData, appointmentPrefill, masterProfilePrefill]);
 
   const buildPayload = (): TotokStepperPayload => {
-    const chiefSummary = [
-      locations.length > 0 ? `${locations.join(', ')} (${side})` : null,
-      sensations.length > 0 ? sensations.join(', ') : null,
-      `VAS ${vasScore}/10`,
-    ]
-      .filter(Boolean)
-      .join(' • ');
+    const trimmedTitle = visitChiefComplaint.trim();
+    const chiefSummary =
+      trimmedTitle ||
+      [
+        locations.length > 0 ? `${locations.join(', ')} (${side})` : null,
+        sensations.length > 0 ? sensations.join(', ') : null,
+        `VAS ${vasScore}/10`,
+      ]
+        .filter(Boolean)
+        .join(' • ');
 
     return {
       subjective_json: {
+        visit_chief_complaint: trimmedTitle || undefined,
+        complaint_mode: complaintMode,
         locations,
         side,
         sensations,
@@ -375,6 +393,46 @@ export default function TotokAssessmentStepper({
         {/* LANGKAH 1 — KELUHAN & PEMBEDA POLA */}
         {step === 1 && (
           <div className="space-y-5">
+            {/* 0. Judul Keluhan Spesifik Kunjungan Ini + Mode Keluhan Baru vs Lanjutan */}
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-extrabold text-emerald-950">
+                  Judul Keluhan Utama Kunjungan Ini
+                </label>
+                <div className="inline-flex rounded-lg border border-emerald-200 bg-white p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setComplaintMode('keluhan_baru')}
+                    className={`rounded-md px-2.5 py-1 font-bold transition ${
+                      complaintMode === 'keluhan_baru'
+                        ? 'bg-emerald-700 text-white'
+                        : 'text-emerald-900 hover:bg-emerald-50'
+                    }`}
+                  >
+                    Kunjungan Keluhan Baru (Berbeda)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setComplaintMode('lanjutan')}
+                    className={`rounded-md px-2.5 py-1 font-bold transition ${
+                      complaintMode === 'lanjutan'
+                        ? 'bg-teal-700 text-white'
+                        : 'text-emerald-900 hover:bg-emerald-50'
+                    }`}
+                  >
+                    Lanjutan Keluhan Sebelumnya
+                  </button>
+                </div>
+              </div>
+              <input
+                type="text"
+                value={visitChiefComplaint}
+                onChange={(e) => setVisitChiefComplaint(e.target.value)}
+                placeholder="Contoh: Pinggang kanan menjalar ke betis / Kaki kiri bengkak kebas"
+                className="w-full rounded-xl border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-gray-900 focus:border-emerald-600 focus:outline-hidden"
+              />
+            </div>
+
             {/* 1. Lokasi & Sisi */}
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
