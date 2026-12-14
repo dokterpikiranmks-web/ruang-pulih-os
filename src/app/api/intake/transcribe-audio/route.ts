@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { z } from 'zod';
 import { callGeminiJSON } from '@/lib/gemini/client';
 import { normalizeAudioMimeType } from '@/lib/intake/audio';
+import { verifyAnyPatientSessionCookie } from '@/lib/patient/auth';
+import { isAuthenticatedAdminSession } from '@/lib/auth/admin-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +19,18 @@ const TranscriptResponseSchema = z.object({
 
 export async function POST(request: Request) {
   try {
+    const cookieStore = await cookies();
+    const hasPatientCookie = Boolean(
+      verifyAnyPatientSessionCookie(cookieStore.get('rp_patient_session')?.value)
+    );
+    const hasAccess = hasPatientCookie || (await isAuthenticatedAdminSession());
+    if (!hasAccess) {
+      return NextResponse.json(
+        { error: 'Akses ditolak: Sesi pasien atau praktisi diperlukan.', code: 'UNAUTHORIZED' },
+        { status: 401 }
+      );
+    }
+
     const json = await request.json();
     const payload = TranscribeAudioSchema.parse(json);
 

@@ -501,7 +501,7 @@ console.log('\n\x1b[36m[TEST SUITE 4] Integrasi Komponen QuickFollowUpBookingMod
 const modalPath = path.resolve(rootDir, 'src/components/admin/QuickFollowUpBookingModal.tsx');
 const manualModalPath = path.resolve(rootDir, 'src/components/admin/ManualBookingModal.tsx');
 const adminPagePath = path.resolve(rootDir, 'src/app/admin/page.tsx');
-const patientDetailPath = path.resolve(rootDir, 'src/app/admin/patients/[id]/page.tsx');
+const patientDetailPath = path.resolve(rootDir, 'src/app/admin/clinic/[domain]/patients/[id]/page.tsx');
 
 assert(fs.existsSync(modalPath), 'Komponen src/components/admin/QuickFollowUpBookingModal.tsx tersedia');
 
@@ -534,10 +534,9 @@ assert(
 );
 
 const patientDetailCode = fs.readFileSync(patientDetailPath, 'utf8');
-const followUpBtnMatches = patientDetailCode.match(/\+ Jadwal Sesi Berikutnya/g) || [];
 assert(
-  patientDetailCode.includes('QuickFollowUpBookingModal') && followUpBtnMatches.length >= 2,
-  'Halaman /admin/patients/[id] memasang QuickFollowUpBookingModal & 2 tombol "+ Jadwal Sesi Berikutnya" (header & bawah hasil pemeriksaan)'
+  patientDetailCode.includes('QuickFollowUpBookingModal') && patientDetailCode.includes('+ Sesi Lagi'),
+  'Halaman V3 EMR /admin/clinic/[domain]/patients/[id] memasang QuickFollowUpBookingModal & tombol "+ Sesi Lagi"'
 );
 
 // -----------------------------------------------------------------------------

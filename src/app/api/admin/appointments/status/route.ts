@@ -112,20 +112,15 @@ export async function POST(request: Request) {
         0
       );
 
-      const pinLast4 = patient.whatsapp ? patient.whatsapp.slice(-4) : '';
-      const patientPwaUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/p/${patient.magic_token}`;
-
+      // 100% Fonnte Free safe: ZERO https:// URLs, ZERO /intake/ references, ZERO PIN leaks
       const hPlus3Body = `Halo Bapak/Ibu *${patient.full_name}*, ini adalah pesan pemantauan (follow-up) H+3 dari Ruang Pulih Makassar.
 
-Bagaimana perkembangan keluhan dan rasa nyaman di tubuh Anda setelah beberapa hari istirahat dan menjalankan panduan di rumah?
-Jika Anda ingin menjadwalkan sesi terapi lanjutan untuk melanjutkan penguraian akar masalah, silakan hubungi kami atau buka kartu sesi di aplikasi pasien Anda:
-📱 ${patientPwaUrl}`;
+Bagaimana perkembangan keluhan dan rasa nyaman di tubuh Anda setelah beberapa hari istirahat dan menjalankan panduan pemulihan di rumah?
+Jika ingin berkonsultasi lanjutan atau menjadwalkan sesi berikutnya, silakan balas langsung pesan WhatsApp ini ya. Semoga tubuh semakin nyaman dan bertenaga.`;
 
       const weeklyCheckInBody = `Halo Bapak/Ibu *${patient.full_name}*, sudah 1 minggu berlalu sejak sesi terapi Anda di *Ruang Pulih Makassar*.
 
-Bagaimana kabar tubuh dan pergerakan Anda hari ini? Mohon luangkan waktu 30 detik untuk mengisi check-in progres mingguan Anda di aplikasi pasien:
-📱 ${patientPwaUrl}
-*(Gunakan 4 digit terakhir nomor WhatsApp Anda: **${pinLast4}** sebagai PIN masuk)*
+Bagaimana kabar tubuh, tidur, dan pergerakan Anda hari ini? Boleh balas singkat pesan ini dengan angka keluhan Anda saat ini (0 = sangat nyaman, 10 = masih terasa berat) agar praktisi kami dapat memantau progres pemulihan Anda.
 
 Semoga proses pemulihan Anda terus berjalan lancar dan semakin nyaman!`;
 

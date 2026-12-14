@@ -14,10 +14,7 @@
 
 import { z } from 'zod';
 import { callGeminiJSON } from '@/lib/gemini/client';
-import {
-  buildTotokGroundedBrief,
-  MAKASSAR_REALISTIC_MEAL_GUIDE,
-} from '@/lib/ai/v3/totok-knowledge';
+import { buildTotokGroundedBrief } from '@/lib/ai/v3/totok-knowledge';
 import { buildHypnoGroundedBrief } from '@/lib/ai/v3/hypno-knowledge';
 import {
   evaluateAndSanitizeStage2Output,
@@ -34,8 +31,8 @@ import type {
   TotokSubjectiveData,
 } from '@/lib/clinic/encounters';
 
-export const STAGE_WALL_CLOCK_BUDGET_MS = 36_000;
-const PER_ATTEMPT_TIMEOUT_MS = 22_000;
+export const STAGE_WALL_CLOCK_BUDGET_MS = 45_000;
+const PER_ATTEMPT_TIMEOUT_MS = 28_000;
 
 export interface StageEngineOptions {
   forceFallback?: boolean;
@@ -240,6 +237,16 @@ export interface TotokPipelineContext {
     vas_post?: number | null;
     practitioner_execution_notes?: string | null;
   } | null;
+  longitudinalHomeLogs?: Array<{
+    pain_score: number;
+    sleep_score: number;
+    stress_score: number;
+    systolic_bp?: number | null;
+    diastolic_bp?: number | null;
+    blood_sugar_mgdl?: number | null;
+    logged_at: string;
+  }>;
+  masterMedicalHistory?: string | null;
 }
 
 export interface HypnoPipelineContext {
@@ -261,6 +268,15 @@ export interface HypnoPipelineContext {
     anchor_cue_established?: string | null;
     session_response_notes?: string | null;
   } | null;
+  longitudinalHomeLogs?: Array<{
+    pain_score: number;
+    sleep_score: number;
+    stress_score: number;
+    systolic_bp?: number | null;
+    diastolic_bp?: number | null;
+    blood_sugar_mgdl?: number | null;
+    logged_at: string;
+  }>;
 }
 
 // =============================================================================
@@ -328,10 +344,10 @@ export function buildTotokStage1Fallback(ctx: TotokPipelineContext): TotokStage1
       ? `${secondaryRegion.primaryMechanism} Kompensasi antar segmen memperpanjang ketegangan saat ${triggers}.`
       : `${primaryRegion.secondaryMechanism} Pola aktivitas (${ctx.lifestyle.dominant_activity || 'harian'}) dan durasi tidur (${ctx.lifestyle.avg_sleep_hours || '6–7 jam'}) memperlambat pemulihan fasia.`,
     causal_chain: [
-      `Pola beban berulang (${ctx.lifestyle.dominant_activity || triggers}) memicu penumpukan ketegangan mikro pada area ${locs} (${side}).`,
-      `Otot penyangga masuk ke mode spasme protektif (${palpation}) sehingga kelenturan gerak menurun dan muncul sensasi ${sensations}.`,
-      `Sirkulasi mikro dan luncuran serabut saraf di sekitar segmen ${primaryRegion.region} melambat, mengirim sinyal alarm nyeri VAS ${vas}/10.`,
-      `Tanpa pelepasan titik pemicu yang presisi & koreksi gerak harian, tubuh terus mengulang kompensasi yang memicu kekambuhan.`,
+      `Kebiasaan harian berulang (${ctx.lifestyle.dominant_activity || triggers}) membuat otot di area ${locs} (${side}) terus bekerja keras tanpa sempat kendur.`,
+      `Otot penyangga tubuh akhirnya mengunci kaku (${palpation}) sebagai reaksi melindungi diri, sehingga gerak jadi terbatas dan muncul keluhan ${sensations}.`,
+      `Aliran darah dan gerak saraf di sekitar area ${primaryRegion.region} ikut terhambat, memicu rasa nyeri skala ${vas}/10.`,
+      `Bila otot pemicu ini tidak dilemaskan perlahan dan kebiasaan pemicu tidak diubah, keluhan akan mudah kambuh kembali.`,
     ],
     drug_safety_matrix:
       brief.matchedDrugs.length > 0
@@ -344,15 +360,15 @@ export function buildTotokStage1Fallback(ctx: TotokPipelineContext): TotokStage1
         : [
             {
               medication: 'Tidak ada obat rutin berisiko tinggi tercatat',
-              max_pressure: 'Skala 5–6/10 bertahap sesuai toleransi napas pasien',
-              clinical_precaution: 'Tetap komunikasikan skala tekanan setiap perpindahan titik agar otot tidak melawan.',
-              herbal_spacing: 'Bila mengonsumsi suplemen/obat insidental, beri jeda 2 jam dari seduhan herbal.',
+              max_pressure: 'Tekanan sedang skala 5–6/10 bertahap mengikuti hembusan napas pasien',
+              clinical_precaution: 'Selalu tanyakan kenyamanan pasien setiap pindah titik agar otot tidak tegang melawan.',
+              herbal_spacing: 'Bila ada minum obat warung/resep sewaktu-waktu, beri jeda 2 jam dari minuman herbal.',
             },
           ],
     delta_progress_analysis: deltaAnalysis,
     intervention_strategy: brief.hasHardRedFlag
-      ? 'HENTIKAN manipulasi atau penekanan kuat. Berikan posisi berbaring/duduk paling nyaman, panduan napas tenang, dan rujuk segera ke fasilitas medis terdekat.'
-      : `Lakukan pelepasan fasia bertahap pada segmen ${primaryRegion.region} dengan fokus titik ${primaryRegion.keyPoints.slice(0, 3).join(', ')}, lanjutkan tes gerak ulang menit ke-55 untuk memverifikasi kelonggaran instan.`,
+      ? 'HENTIKAN pemijatan atau penekanan fisik. Bantu pasien duduk/berbaring nyaman, atur napas tenang, dan arahkan segera ke RS atau Puskesmas terdekat.'
+      : `Lakukan totok & urut lembut bertahap pada area ${primaryRegion.region} (${primaryRegion.keyPoints.slice(0, 3).map((k) => k.replace(/\s*\([^)]*\)/g, '')).join('; ')}), lalu tes gerakan ulang di menit ke-55 untuk melihat perubahan langsung.`,
   });
 }
 
@@ -422,37 +438,40 @@ export function buildTotokStage2Fallback(
     : [
         {
           minute_range: 'Menit 0–10',
-          phase_title: 'Pemanasan Fasia & Penurunan Alarm Simpatis',
+          phase_title: 'Pemanasan Otot & Menenangkan Tubuh',
           points_who_travell: primaryRegion.keyPoints.slice(0, 2),
-          technique: 'Usapan myofascial lembut searah serat otot sambil memandu 5 siklus napas lambat (4 detik tarik, 6 detik hembus).',
-          safe_pressure_scale: 'Skala 3/10 (Pemanasan nyaman)',
+          technique: 'Usap dan urut hangat perlahan searah otot sambil memandu 5 kali napas tenang (4 detik tarik hidung, 6 detik hembus lewat mulut).',
+          safe_pressure_scale: 'Skala 3/10 (Pemanasan lembut nyaman)',
           forbidden_zones: primaryRegion.forbiddenZones.join('; '),
         },
         {
           minute_range: 'Menit 10–35',
-          phase_title: `Pelepasan Inti Jalur ${primaryRegion.region} (${side})`,
+          phase_title: `Totok & Pijat Inti Area ${primaryRegion.region} (${side})`,
           points_who_travell: primaryRegion.keyPoints,
-          technique: `${primaryRegion.safeTechniques.join(' + ')}. Sesuaikan pada temuan palpasi (${palpation}).`,
+          technique: `${primaryRegion.safeTechniques.join(' + ')}. Sesuaikan pada titik yang terasa mengeras (${palpation}).`,
           safe_pressure_scale: maxPressure,
           forbidden_zones: primaryRegion.forbiddenZones.join('; '),
         },
         {
           minute_range: 'Menit 35–52',
-          phase_title: 'Integrasi Segmen Penyangga & Drainase Lembut',
+          phase_title: 'Melemaskan Otot Penyangga & Melancarkan Aliran Darah',
           points_who_travell: [
-            ...(brief.matchedRegions[1]?.keyPoints.slice(0, 2) || ['ST36 (Zusanli)', 'LI4 (Hegu)']),
+            ...(brief.matchedRegions[1]?.keyPoints.slice(0, 2) || [
+              '4 jari di bawah cekungan samping luar lutut (ST36)',
+              'Sela otot antara jempol dan telunjuk tangan (LI4)',
+            ]),
           ],
-          technique: 'Drainase lembut dan peregangan pasif ringan untuk mengunci kelonggaran otot dan melancarkan aliran balik.',
+          technique: 'Usapan panjang pelan mengarah ke atas dan peregangan santai tanpa hentakan agar otot benar-benar kendur dan aliran darah lancar.',
           safe_pressure_scale: 'Skala 3–4/10 (Menenangkan)',
-          forbidden_zones: 'Hindari sentakan cepat atau tarikan sendi mendadak.',
+          forbidden_zones: 'Hindari memelintir sendi, menekan terlalu keras, atau menghentak tubuh pasien.',
         },
         {
           minute_range: 'Menit 52–60',
-          phase_title: 'Pembuktian Instan Menit ke-55 & Edukasi 21 Hari',
-          points_who_travell: ['Verifikasi Gerak & Skor VAS Pasca-Sesi'],
+          phase_title: 'Tes Bukti Gerak Menit ke-55 & Panduan Rumah 21 Hari',
+          points_who_travell: ['Cek Gerakan & Angka Nyeri Setelah Sesi'],
           technique: primaryRegion.retestMoveMin55,
-          safe_pressure_scale: 'Evaluasi aktif tanpa beban',
-          forbidden_zones: 'Minta pasien bangun miring perlahan bila mengonsumsi obat tensi.',
+          safe_pressure_scale: 'Gerak santai tanpa paksaan',
+          forbidden_zones: 'Minta pasien duduk miring 1–2 menit dulu sebelum berdiri agar tidak pusing.',
         },
       ];
 
@@ -514,7 +533,7 @@ export function buildTotokStage2Fallback(
           timing_and_drug_gap: brief.recommendedHerbal.timing,
           safety_note: brief.recommendedHerbal.safetyNote,
         },
-        makassar_meal_plan: MAKASSAR_REALISTIC_MEAL_GUIDE,
+        makassar_meal_plan: brief.adaptedMealGuide,
       },
       emergency_compass: [
         {
@@ -773,10 +792,11 @@ export async function runTotokStage1Reasoning(
     };
   }
 
-  const systemInstruction = `Anda adalah Mesin Penalaran Klinis Tahap 1 untuk Klinik Totok Saraf & Metabolik Ruang Pulih Makassar (Praktisi: Ahmad Jawahir Zain, CHt).
+  const systemInstruction = `Anda adalah Mesin Analisa Praktis Tahap 1 untuk Klinik Totok Saraf & Metabolik Ruang Pulih Makassar (Praktisi: Ahmad Jawahir Zain, CHt).
 ATURAN MUTLAK:
 - DILARANG menggunakan kata "dokter" atau klaim "sembuh 100%"/"sembuh total".
-- Kembalikan JSON ketat sesuai schema (bahasa Indonesia klinis yang jernih dan membumi).
+- BAHASA AWAM WAJIB: Tulis seluruh isi (terutama primary_hypothesis, causal_chain, dan intervention_strategy) memakai 100% BAHASA INDONESIA SEHARI-HARI YANG LANGSUNG PAHAM oleh praktisi non-dokter.
+- DILARANG menulis istilah Latin/medis mentah di teks utama seperti: hipertonus, spasme protektif, myofascial, ischemic compression, fasia, viserosomatik, paraspinal, suboksipital, piriformis, quadratus lumborum, erector spinae, trapezius, levator scapulae, patellofemoral, fosa poplitea, trigonum karotikum, SLR, atau dispepsia. Ganti dengan kalimat biasa (contoh: "otot pinggang bawah mengunci kaku", "tekan-tahan pelan 20 detik", "cekungan bokong samping").
 - Jika hasHardRedFlag = true, WAJIB set safety_verdict = "RUJUK_MEDIS".`;
 
   const prompt = JSON.stringify({
@@ -789,10 +809,13 @@ ATURAN MUTLAK:
       safety: ctx.safety,
       lifestyle: ctx.lifestyle,
     },
+    master_medical_history: ctx.masterMedicalHistory || null,
     previous_encounter: ctx.previousEncounter || null,
+    home_progress_logs_recent: ctx.longitudinalHomeLogs || [],
     grounded_clinical_reference: {
       hasHardRedFlag: brief.hasHardRedFlag,
       redFlagReasons: brief.redFlagReasons,
+      isPregnant: brief.isPregnant,
       matchedRegions: brief.matchedRegions.map((r) => ({
         region: r.region,
         primaryMechanism: r.primaryMechanism,
@@ -821,10 +844,11 @@ ATURAN MUTLAK:
       systemInstruction,
       prompt,
       schema: TotokStage1Schema,
+      useResponseSchema: true,
+      thinkingBudget: 512,
       temperature: 0.2,
-      maxOutputTokens: 1800,
+      maxOutputTokens: 2800,
       preferFast: true,
-      disableThinking: true,
       maxCandidates: 2,
       timeoutMs: PER_ATTEMPT_TIMEOUT_MS,
       totalBudgetMs: Math.min(options.budgetMs ?? STAGE_WALL_CLOCK_BUDGET_MS, STAGE_WALL_CLOCK_BUDGET_MS),
@@ -907,11 +931,13 @@ export async function runTotokStage2Protocol(
     );
   }
 
-  const systemInstruction = `Anda adalah Mesin Penyusun Protokol Praktisi & Peta Harta Karun 21 Hari (Stage 2) Klinik Totok Saraf Ruang Pulih Makassar (Praktisi: Ahmad Jawahir Zain, CHt).
+  const systemInstruction = `Anda adalah Mesin Penyusun Panduan Praktis Terapis & Peta Harta Karun 21 Hari (Stage 2) Klinik Totok Saraf Ruang Pulih Makassar (Praktisi: Ahmad Jawahir Zain, CHt).
 ATURAN MUTLAK:
 - 0 kata "dokter", 0 klaim "sembuh 100%" / "sembuh total" / "pasti sembuh".
 - wa_summary_text WAJIB bebas tautan https:// atau http://.
-- DILARANG memakai kalimat klise generik ("minum air putih yang cukup", "kelola stres dengan baik", "olahraga teratur", "istirahat cukup"). Sebutkan data riil pasien (nama, skor VAS, lokasi keluhan, obat rutin, palpasi, takaran herbal gram/ml, dan menu realistis Makassar).`;
+- Setiap titik di points_who_travell WAJIB ditulis dengan patokan letak jari di badan pasien dalam bahasa biasa lalu kode di kurung akhir (contoh: "4 jari di bawah lutut samping luar (ST36)", "3 jari di atas lipatan pergelangan tangan dalam (PC6)").
+- DILARANG memakai istilah Latin/anatomi rumit (fasia, myofascial, ischemic compression, paraspinal, piriformis, erector spinae, suboksipital). Gunakan bahasa sehari-hari yang langsung bisa dipraktikkan di meja terapi.
+- DILARANG memakai kalimat klise generik ("minum air putih yang cukup", "kelola stres dengan baik", "olahraga teratur", "istirahat cukup"). Sebutkan data riil pasien (nama, skor VAS, lokasi keluhan, obat rutin, temuan rabaan, takaran herbal gram/ml, dan menu realistis Makassar).`;
 
   const prompt = JSON.stringify({
     task: 'Susun Kokpit Praktisi (menit 0-60 + retest menit 55) dan Peta Harta Karun 21 Hari untuk pasien ini berdasarkan Stage 1.',
@@ -923,9 +949,11 @@ ATURAN MUTLAK:
       safety: ctx.safety,
       lifestyle: ctx.lifestyle,
     },
+    home_progress_logs_recent: ctx.longitudinalHomeLogs || [],
     grounded_references: {
+      isPregnant: brief.isPregnant,
       herbal_safe_option: brief.recommendedHerbal,
-      makassar_meal_reference: MAKASSAR_REALISTIC_MEAL_GUIDE,
+      makassar_meal_reference: brief.adaptedMealGuide,
       region_points: brief.matchedRegions.map((r) => ({
         region: r.region,
         keyPoints: r.keyPoints,
@@ -939,6 +967,7 @@ ATURAN MUTLAK:
   });
 
   try {
+    const budgetMs = Math.min(options.budgetMs ?? STAGE_WALL_CLOCK_BUDGET_MS, STAGE_WALL_CLOCK_BUDGET_MS);
     const res = await callGeminiJSON({
       tier: 'flash',
       endpoint: '/api/admin/clinic/encounters/ai-stage2',
@@ -946,16 +975,52 @@ ATURAN MUTLAK:
       systemInstruction,
       prompt,
       schema: TotokStage2Schema,
-      temperature: 0.35,
-      maxOutputTokens: 3200,
+      useResponseSchema: true,
+      temperature: 0.3,
+      maxOutputTokens: 6500,
       preferFast: true,
       disableThinking: true,
       maxCandidates: 2,
       timeoutMs: PER_ATTEMPT_TIMEOUT_MS,
-      totalBudgetMs: Math.min(options.budgetMs ?? STAGE_WALL_CLOCK_BUDGET_MS, STAGE_WALL_CLOCK_BUDGET_MS),
+      totalBudgetMs: budgetMs,
     });
 
-    return applyCritic(res.data, 'gemini_live', res.meta.model);
+    let outcome = applyCritic(res.data, 'gemini_live', res.meta.model);
+
+    // Quality Critic Auto-Retry: 1 targeted refinement if quality check flagged missing patient anchors/clichés and budget >= 12s remains
+    const remainingMs = budgetMs - (Date.now() - startedAt);
+    if (outcome.quality_audit && !outcome.quality_audit.passed && remainingMs >= 12_000) {
+      try {
+        const retryPrompt = `${prompt}\n\nPERBAIKAN WAJIB (AUDIT KUALITAS): Versi sebelumnya masih mengandung klise (${outcome.quality_audit.cliches_flagged.join(', ') || '-'}) atau melewatkan data nyata pasien (nama, VAS ${ctx.subjective.vas_score ?? '-'}, lokasi, atau obat rutin). Perbaiki agar 100% spesifik memakai data pasien ini tanpa klise!`;
+        const refined = await callGeminiJSON({
+          tier: 'flash',
+          endpoint: '/api/admin/clinic/encounters/ai-stage2-refine',
+          agentName: 'V3_Totok_Stage2_Refiner',
+          systemInstruction,
+          prompt: retryPrompt,
+          schema: TotokStage2Schema,
+          useResponseSchema: true,
+          temperature: 0.25,
+          maxOutputTokens: 6500,
+          preferFast: true,
+          disableThinking: true,
+          maxCandidates: 1,
+          timeoutMs: Math.min(20_000, remainingMs - 1000),
+          totalBudgetMs: remainingMs,
+        });
+        const refinedOutcome = applyCritic(refined.data, 'gemini_live', refined.meta.model);
+        if (
+          (refinedOutcome.quality_audit?.score_0_to_100 ?? 0) >=
+          (outcome.quality_audit?.score_0_to_100 ?? 0)
+        ) {
+          outcome = refinedOutcome;
+        }
+      } catch {
+        // Keep initial gemini_live result if refinement times out
+      }
+    }
+
+    return outcome;
   } catch (err) {
     console.warn('[V3 AI Totok Stage 2] Falling back to grounded engine:', (err as Error)?.message);
     return applyCritic(
@@ -990,7 +1055,7 @@ export async function runHypnoStage1Formulation(
 ATURAN MUTLAK:
 - 0 kata "dokter", 0 klaim "sembuh 100%"/"sembuh total".
 - Jika isContraindicated = true, WAJIB set safety_verdict = "KONTRAINDIKASI_RUJUK".
-- Kembalikan JSON ketat berbahasa Indonesia hangat dan klinis.`;
+- Kembalikan JSON ketat berbahasa Indonesia hangat, jernih, dan mudah dipahami praktisi (sertakan penjelasan bahasa sehari-hari untuk setiap istilah klinis).`;
 
   const prompt = JSON.stringify({
     task: 'Susun Formulasi 4P, Kaitan Somatic-Emotion, Kalibrasi VAKOG, dan Fokus Sesi 1 (Stage 1) untuk klien Hipnoterapi ini.',
@@ -1000,6 +1065,7 @@ ATURAN MUTLAK:
     mind_profile: ctx.mindProfile,
     safety: ctx.safety,
     previous_encounter: ctx.previousEncounter || null,
+    home_progress_logs_recent: ctx.longitudinalHomeLogs || [],
     grounded_reference: {
       isContraindicated: brief.isContraindicated,
       contraindications: brief.contraindications,
@@ -1026,10 +1092,11 @@ ATURAN MUTLAK:
       systemInstruction,
       prompt,
       schema: HypnoStage1Schema,
+      useResponseSchema: true,
+      thinkingBudget: 512,
       temperature: 0.25,
-      maxOutputTokens: 1800,
+      maxOutputTokens: 2800,
       preferFast: true,
-      disableThinking: true,
       maxCandidates: 2,
       timeoutMs: PER_ATTEMPT_TIMEOUT_MS,
       totalBudgetMs: Math.min(options.budgetMs ?? STAGE_WALL_CLOCK_BUDGET_MS, STAGE_WALL_CLOCK_BUDGET_MS),
@@ -1151,6 +1218,7 @@ ATURAN MUTLAK:
   });
 
   try {
+    const budgetMs = Math.min(options.budgetMs ?? STAGE_WALL_CLOCK_BUDGET_MS, STAGE_WALL_CLOCK_BUDGET_MS);
     const res = await callGeminiJSON({
       tier: 'flash',
       endpoint: '/api/admin/clinic/encounters/ai-stage2',
@@ -1158,16 +1226,51 @@ ATURAN MUTLAK:
       systemInstruction,
       prompt,
       schema: HypnoStage2Schema,
-      temperature: 0.4,
-      maxOutputTokens: 3800,
+      useResponseSchema: true,
+      temperature: 0.38,
+      maxOutputTokens: 7500,
       preferFast: true,
       disableThinking: true,
       maxCandidates: 2,
       timeoutMs: PER_ATTEMPT_TIMEOUT_MS,
-      totalBudgetMs: Math.min(options.budgetMs ?? STAGE_WALL_CLOCK_BUDGET_MS, STAGE_WALL_CLOCK_BUDGET_MS),
+      totalBudgetMs: budgetMs,
     });
 
-    return applyCritic(res.data, 'gemini_live', res.meta.model);
+    let outcome = applyCritic(res.data, 'gemini_live', res.meta.model);
+
+    const remainingMs = budgetMs - (Date.now() - startedAt);
+    if (outcome.quality_audit && !outcome.quality_audit.passed && remainingMs >= 12_000) {
+      try {
+        const retryPrompt = `${prompt}\n\nPERBAIKAN WAJIB (AUDIT KUALITAS): Pastikan skrip & peta pemulihan menyebut kata verbatim klien, skor SUDS ${ctx.intake.suds_pre ?? '-'}, gaya ${brief.vakogGuide.vakog}, serta Safe Place "${brief.safePlace}", dan bebas kalimat klise!`;
+        const refined = await callGeminiJSON({
+          tier: 'flash',
+          endpoint: '/api/admin/clinic/encounters/ai-stage2-refine',
+          agentName: 'V3_Hypno_Stage2_Refiner',
+          systemInstruction,
+          prompt: retryPrompt,
+          schema: HypnoStage2Schema,
+          useResponseSchema: true,
+          temperature: 0.3,
+          maxOutputTokens: 7500,
+          preferFast: true,
+          disableThinking: true,
+          maxCandidates: 1,
+          timeoutMs: Math.min(20_000, remainingMs - 1000),
+          totalBudgetMs: remainingMs,
+        });
+        const refinedOutcome = applyCritic(refined.data, 'gemini_live', refined.meta.model);
+        if (
+          (refinedOutcome.quality_audit?.score_0_to_100 ?? 0) >=
+          (outcome.quality_audit?.score_0_to_100 ?? 0)
+        ) {
+          outcome = refinedOutcome;
+        }
+      } catch {
+        // Keep initial result
+      }
+    }
+
+    return outcome;
   } catch (err) {
     console.warn('[V3 AI Hypno Stage 2] Falling back to grounded engine:', (err as Error)?.message);
     return applyCritic(

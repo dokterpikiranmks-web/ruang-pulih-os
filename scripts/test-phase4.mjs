@@ -469,20 +469,20 @@ assert(mapPackageType('PACKAGE_3_SESSIONS') === 'PACKAGE_3X_400K', 'Mapping PACK
 assert(mapPackageType('SINGLE_150K') === 'SINGLE_150K', 'SINGLE_150K tetap SINGLE_150K');
 assert(mapPackageType('PACKAGE_3X_400K') === 'PACKAGE_3X_400K', 'PACKAGE_3X_400K tetap PACKAGE_3X_400K');
 
-// 4. Verifikasi Keberadaan Endpoint Intake Publik dan Admin
+// 4. Verifikasi Endpoint & Proteksi V3 Clinic Database Cleanup & Intake Admin
 assert(
-  fs.existsSync(path.resolve(rootDir, 'src/app/api/booking/intake/route.ts')),
-  'Endpoint publik POST /api/booking/intake tersedia'
+  fs.existsSync(path.resolve(rootDir, 'src/app/api/admin/database/cleanup/route.ts')),
+  'Endpoint admin /api/admin/database/cleanup tersedia'
 );
 assert(
   fs.existsSync(path.resolve(rootDir, 'src/app/api/admin/appointments/[id]/intake/route.ts')),
   'Endpoint admin PATCH /api/admin/appointments/[id]/intake tersedia'
 );
 
-// 5. Verifikasi Keberadaan Komponen Form Manual Intake Admin
+// 5. Verifikasi Keberadaan Komponen V3 EMR & Database Cleanup Modal
 assert(
-  fs.existsSync(path.resolve(rootDir, 'src/components/admin/ManualIntakeModal.tsx')),
-  'Komponen ManualIntakeModal tersedia di src/components/admin/ManualIntakeModal.tsx'
+  fs.existsSync(path.resolve(rootDir, 'src/components/admin/DatabaseCleanupModal.tsx')),
+  'Komponen DatabaseCleanupModal tersedia di src/components/admin/DatabaseCleanupModal.tsx'
 );
 
 // 6. Verifikasi Format Pesan WhatsApp Berlabel Sumber Website Jelas

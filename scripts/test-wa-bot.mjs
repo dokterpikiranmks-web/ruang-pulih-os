@@ -566,8 +566,8 @@ const publicWaFiles = [
   'src/app/page.tsx',
   'src/app/p/[magic_token]/page.tsx',
   'src/components/funnel/StickyMobileActionBar.tsx',
-  'src/components/funnel/TriageResult.tsx',
   'src/components/funnel/SlotBookingForm.tsx',
+  'src/app/admin/clinic/[domain]/patients/[id]/print/page.tsx',
 ];
 for (const rel of publicWaFiles) {
   const content = fs.readFileSync(path.join(rootDir, rel), 'utf8');

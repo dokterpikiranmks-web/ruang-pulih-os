@@ -1,5 +1,47 @@
 import { sendWhatsAppMessage } from '@/lib/wa/fonnte';
 import { evaluateReminderEligibility, ReminderAppointmentData } from '@/lib/wa/reminder-guard';
+import { createWITAISOString, getWITAParts } from '@/lib/utils/timezone';
+
+function computeDeferredScheduleIso(
+  triggerType: string,
+  appointment: { slot_start: string } | null,
+  nowMs: number
+): string {
+  const defaultNextMs = nowMs + 30 * 60 * 1000;
+  if (!appointment?.slot_start) {
+    return new Date(defaultNextMs).toISOString();
+  }
+  const slotMs = new Date(appointment.slot_start).getTime();
+  if (isNaN(slotMs)) {
+    return new Date(defaultNextMs).toISOString();
+  }
+
+  if (triggerType === 'H_MINUS_2H') {
+    const targetMs = Math.max(nowMs + 15 * 60 * 1000, slotMs - 160 * 60 * 1000);
+    return new Date(targetMs).toISOString();
+  }
+
+  if (triggerType === 'H_MINUS_1') {
+    const slotWita = getWITAParts(slotMs);
+    const prevDayDate = new Date(slotMs - 24 * 60 * 60 * 1000);
+    const prevParts = getWITAParts(prevDayDate);
+    if (
+      prevParts.year !== slotWita.year ||
+      prevParts.month !== slotWita.month ||
+      prevParts.day !== slotWita.day
+    ) {
+      const target1600Ms = new Date(
+        createWITAISOString(prevParts.year, prevParts.month, prevParts.day, 16, 5, 0)
+      ).getTime();
+      if (target1600Ms > nowMs + 5 * 60 * 1000) {
+        return new Date(target1600Ms).toISOString();
+      }
+    }
+    return new Date(nowMs + 30 * 60 * 1000).toISOString();
+  }
+
+  return new Date(defaultNextMs).toISOString();
+}
 
 export interface ProcessWaQueueResult {
   success: boolean;
@@ -18,7 +60,7 @@ export interface ProcessWaQueueResult {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function processWaQueueBatch(admin: any, options?: { limit?: number; nowMs?: number }): Promise<ProcessWaQueueResult> {
-  const limit = options?.limit ?? 10;
+  const limit = options?.limit ?? 25;
   const nowMs = typeof options?.nowMs === 'number' ? options.nowMs : Date.now();
   const nowIso = new Date(nowMs).toISOString();
 
@@ -115,6 +157,15 @@ export async function processWaQueueBatch(admin: any, options?: { limit?: number
       }
 
       if (decision.action === 'DEFER') {
+        const nextScheduledIso = computeDeferredScheduleIso(item.trigger_type, appointment, nowMs);
+        await admin
+          .from('wa_queue')
+          .update({
+            scheduled_for: nextScheduledIso,
+            last_error: decision.reason,
+          })
+          .eq('id', item.id);
+
         results.push({
           id: item.id,
           trigger_type: item.trigger_type,

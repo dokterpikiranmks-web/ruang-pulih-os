@@ -21,9 +21,11 @@ import {
   Utensils,
   Compass,
   Printer,
+  ChevronDown,
 } from 'lucide-react';
 import type { TotokStage1Output, TotokStage2Output } from '@/lib/ai/v3/staged-engine';
 import type { QualityAuditReport } from '@/lib/ai/v3/quality-critic';
+import BodyPointMapSvg from '@/components/admin/clinic/BodyPointMapSvg';
 
 export interface StoredMeta {
   source?: 'gemini_live' | 'grounded_fallback';
@@ -61,6 +63,7 @@ export default function TotokProtocolViewer({
 }: TotokProtocolViewerProps) {
   const [subTab, setSubTab] = useState<'COCKPIT' | 'TREASURE_MAP' | 'WA'>('COCKPIT');
   const [copiedWa, setCopiedWa] = useState(false);
+  const [showClinicalDetails, setShowClinicalDetails] = useState(false);
 
   const hasStage1 = Boolean(stage1 && stage1.primary_hypothesis);
   const hasStage2 = Boolean(stage2 && stage2.practitioner_cockpit && stage2.patient_treasure_map);
@@ -75,6 +78,15 @@ export default function TotokProtocolViewer({
       : null;
 
   const isRedFlag = stage1?.safety_verdict === 'RUJUK_MEDIS';
+  const verdictLabelId =
+    stage1?.safety_verdict === 'RUJUK_MEDIS'
+      ? 'TUNDA TERAPI FISIK & RUJUK KE RS / PUSKESMAS'
+      : stage1?.safety_verdict === 'HATI_HATI'
+      ? 'PERLU HATI-HATI (TEKANAN RINGAN)'
+      : 'AMAN DIKERJAKAN';
+  const allTimelinePoints = (stage2?.practitioner_cockpit?.execution_timeline_0_60_min || []).flatMap(
+    (p) => p.points_who_travell || []
+  );
   const waText = stage2?.patient_treasure_map?.wa_summary_text || '';
   const cleanWaDigits = (patientWa || '').replace(/\D/g, '');
   const waUrl = cleanWaDigits
@@ -262,12 +274,12 @@ export default function TotokProtocolViewer({
 
       {/* Tab Body */}
       <div className="p-5 space-y-5">
-        {/* TAB 1: KOKPIT PRAKTISI */}
+        {/* TAB 1: KOKPIT PRAKTISI (2-LAYER PLAIN-LANGUAGE FIRST) */}
         {subTab === 'COCKPIT' && (
           <div className="space-y-5">
             {hasStage1 && stage1 && (
               <>
-                {/* Safety Verdict Banner */}
+                {/* Layer 1: Safety Verdict Banner in Plain Indonesian */}
                 <div
                   className={`rounded-xl border-2 p-4 flex items-start gap-3 text-xs ${
                     isRedFlag
@@ -284,9 +296,11 @@ export default function TotokProtocolViewer({
                   )}
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2 font-black">
-                      <span>Status Keamanan: {stage1.safety_verdict}</span>
+                      <span>Status Sesi: {verdictLabelId}</span>
                       <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold border border-current/20">
-                        Tier: {stage1.complexity_tier}
+                        {stage1.complexity_tier === 'KRONIS_KOMPLEKS'
+                          ? 'Keluhan Menahun / Butuh Bertahap'
+                          : 'Keluhan Ringan–Sedang'}
                       </span>
                     </div>
                     <p className="leading-relaxed">{stage1.intervention_strategy}</p>
@@ -296,39 +310,59 @@ export default function TotokProtocolViewer({
                 {/* Delta Progress Analysis (Visit >= 2) */}
                 {stage1.delta_progress_analysis && (
                   <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-3.5 text-xs text-teal-950">
-                    <div className="font-extrabold mb-1">Analisis Delta Progres Antar Kunjungan</div>
+                    <div className="font-extrabold mb-1">Perbandingan Kemajuan Dari Sesi Lalu</div>
                     <p className="leading-relaxed">{stage1.delta_progress_analysis}</p>
                   </div>
                 )}
 
-                {/* Hypotheses & Visual Causal Chain */}
+                {/* Layer 1 Summary: Apa Masalah Utamanya + Alur Sebab Akibat */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <div className="rounded-xl border border-gray-200 bg-gray-50/60 p-4 space-y-2.5 text-xs">
                     <div className="font-extrabold text-emerald-950">
-                      Hipotesis Klinis Primer & Sekunder
+                      Ringkasan Mudah: Akar Masalah Utama
                     </div>
                     <div className="rounded-lg bg-white border border-emerald-100 p-3">
-                      <span className="text-[10px] font-extrabold uppercase text-emerald-700">
-                        Primer
-                      </span>
-                      <p className="mt-0.5 text-gray-800 leading-relaxed">
+                      <p className="text-gray-800 leading-relaxed">
                         {stage1.primary_hypothesis}
                       </p>
                     </div>
-                    <div className="rounded-lg bg-white border border-gray-100 p-3">
-                      <span className="text-[10px] font-extrabold uppercase text-gray-500">
-                        Sekunder / Kontributor
+
+                    {/* Layer 2 Accordion Toggle for Technical/Clinical Terms */}
+                    <button
+                      type="button"
+                      onClick={() => setShowClinicalDetails((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 hover:underline pt-1"
+                    >
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          showClinicalDetails ? 'rotate-180' : ''
+                        }`}
+                      />
+                      <span>
+                        {showClinicalDetails
+                          ? 'Sembunyikan Detail Istilah Klinis'
+                          : 'Lihat Detail Istilah Klinis & Faktor Penyerta'}
                       </span>
-                      <p className="mt-0.5 text-gray-700 leading-relaxed">
-                        {stage1.secondary_hypothesis}
-                      </p>
-                    </div>
+                    </button>
+
+                    {showClinicalDetails && (
+                      <div className="rounded-lg bg-white border border-gray-200 p-3 space-y-1.5 text-[11px] text-gray-700">
+                        <div className="font-extrabold text-gray-900">Faktor Penyerta / Sekunder:</div>
+                        <p className="leading-relaxed">{stage1.secondary_hypothesis}</p>
+                        {audit && (
+                          <p className="text-[10px] text-emerald-800 pt-1 border-t border-gray-100">
+                            Audit Personalisasi AI: <strong>{audit.score_0_to_100}/100</strong> •{' '}
+                            {audit.anchors_matched.join(', ') || '-'}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Causal Chain Arrows */}
+                  {/* Causal Chain Arrows in Plain Language */}
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/30 p-4 space-y-2 text-xs">
                     <div className="font-extrabold text-emerald-950">
-                      Peta Kausal (Rantai Sebab → Akibat)
+                      Alur Terjadinya Keluhan (Langkah demi Langkah)
                     </div>
                     <div className="space-y-1.5">
                       {stage1.causal_chain.map((link, idx) => (
@@ -350,10 +384,10 @@ export default function TotokProtocolViewer({
                   </div>
                 </div>
 
-                {/* Drug Safety Traffic Light Matrix */}
+                {/* Drug Safety Limits */}
                 <div className="space-y-2">
                   <h4 className="text-xs font-extrabold text-gray-800">
-                    Matriks Lampu Lalu Lintas Obat & Batas Tekanan
+                    Batas Aman Tekanan Tangan & Obat Rutin Pasien
                   </h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                     {stage1.drug_safety_matrix.map((row, idx) => (
@@ -374,13 +408,15 @@ export default function TotokProtocolViewer({
               </>
             )}
 
-            {/* Stage 2 Cockpit: Timeline 0-60 min & Instant Proof Min 55 */}
+            {/* Stage 2 Cockpit: Interactive Body Point Map + Timeline 0-60 min & Retest Min 55 */}
             {hasStage2 && stage2 && (
               <>
+                <BodyPointMapSvg activePointStrings={allTimelinePoints} />
+
                 <div className="space-y-2.5">
                   <h4 className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
                     <Clock className="h-4 w-4 text-emerald-700" />
-                    <span>Timeline Eksekusi Meja Terapi (Menit 0–60)</span>
+                    <span>Langkah Praktis Terapi di Meja (Menit 0–60)</span>
                   </h4>
                   <div className="space-y-2.5">
                     {stage2.practitioner_cockpit.execution_timeline_0_60_min.map((phase, idx) => (
@@ -403,14 +439,19 @@ export default function TotokProtocolViewer({
                         </div>
 
                         <div className="flex flex-wrap gap-1.5">
-                          {phase.points_who_travell.map((pt, pIdx) => (
-                            <span
-                              key={pIdx}
-                              className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-900"
-                            >
-                              {pt}
-                            </span>
-                          ))}
+                          {phase.points_who_travell.map((pt, pIdx) => {
+                            const plainPt = showClinicalDetails
+                              ? pt
+                              : pt.replace(/\s*\([^)]*\)/g, '').trim() || pt;
+                            return (
+                              <span
+                                key={pIdx}
+                                className="rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-900"
+                              >
+                                {plainPt}
+                              </span>
+                            );
+                          })}
                         </div>
 
                         <p className="text-gray-700 leading-relaxed">{phase.technique}</p>

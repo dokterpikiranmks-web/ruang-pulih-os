@@ -96,6 +96,19 @@ export function isAppointmentCancelled(appt: {
 }
 
 /**
+ * Returns true when an appointment should NOT be counted as an attended/active visit:
+ * CANCELLED, [DIBATALKAN], or NO_SHOW ("pasien tidak datang").
+ */
+export function isAppointmentNonVisited(appt: {
+  status?: string | null;
+  notes?: string | null;
+}): boolean {
+  if (isAppointmentCancelled(appt)) return true;
+  if (appt.status === 'NO_SHOW') return true;
+  return false;
+}
+
+/**
  * Generates safe phone matching variants for partial search queries (e.g. "0812" -> ["0812", "62812"]).
  */
 export function buildPhoneSearchVariants(query: string): string[] {
@@ -265,7 +278,7 @@ export function enrichPatientsWithVisitStats(
   const enriched = patients.map((p) => {
     const ptAppts = apptsByPatient.get(p.id) || [];
     const activeAppts = ptAppts
-      .filter((a) => !isAppointmentCancelled(a))
+      .filter((a) => !isAppointmentNonVisited(a))
       .sort(
         (a, b) =>
           new Date(b.slot_start || b.created_at || 0).getTime() -
@@ -345,7 +358,7 @@ export function computeAppointmentVisitSequenceMap(
   >();
 
   for (const appt of appointments) {
-    if (!appt.patient_id || isAppointmentCancelled(appt)) continue;
+    if (!appt.patient_id || isAppointmentNonVisited(appt)) continue;
     const arr = byPatient.get(appt.patient_id) || [];
     arr.push({ id: appt.id, slot_start: appt.slot_start });
     byPatient.set(appt.patient_id, arr);
@@ -525,7 +538,8 @@ export async function resolveOrCreatePatientForBooking(
 }
 
 /**
- * Counts existing non-cancelled appointments for a patient so the new booking gets an accurate `visit_number`.
+ * Counts existing attended/active (non-cancelled, non-NO_SHOW) appointments for a patient
+ * so the new booking gets an accurate `visit_number`.
  */
 export async function countActivePatientVisits(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -538,7 +552,7 @@ export async function countActivePatientVisits(
     .eq('patient_id', patientId);
 
   if (!Array.isArray(rows)) return 0;
-  return rows.filter((r) => !isAppointmentCancelled(r)).length;
+  return rows.filter((r) => !isAppointmentNonVisited(r)).length;
 }
 
 /**
@@ -549,7 +563,8 @@ export async function hasActiveSlotCollision(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   admin: any,
   slotStartIso: string,
-  slotEndIso: string
+  slotEndIso: string,
+  options?: { excludeAppointmentId?: string }
 ): Promise<boolean> {
   const startDate = new Date(slotStartIso);
   const endDate = new Date(slotEndIso);
@@ -571,8 +586,10 @@ export async function hasActiveSlotCollision(
 
   if (error || !Array.isArray(activeAppts)) return false;
 
+  const excludeId = options?.excludeAppointmentId;
   const targetStartIso = startDate.toISOString();
   return activeAppts.some((appt) => {
+    if (excludeId && appt.id === excludeId) return false;
     const existingStart = new Date(appt.slot_start).getTime();
     const existingEnd = appt.slot_end
       ? new Date(appt.slot_end).getTime()

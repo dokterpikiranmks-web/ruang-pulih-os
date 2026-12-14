@@ -6,6 +6,7 @@ import { runClinicalOrchestrator } from '@/lib/agents/orchestrator';
 import type { PatientContext } from '@/lib/agents/agent0-gatekeeper';
 import type { ClinicAssessmentData } from '@/lib/ai/clinical-knowledge';
 import { stripServiceMetaTag } from '@/lib/utils/service-meta';
+import { isAuthenticatedAdminSession } from '@/lib/auth/admin-guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,6 +25,14 @@ const SynthesizeRequestSchema = z.object({
 export async function POST(request: Request) {
   const startedAt = Date.now();
   try {
+    const isAdmin = await isAuthenticatedAdminSession();
+    if (!isAdmin) {
+      return NextResponse.json(
+        { error: 'Akses ditolak: Autentikasi praktisi diperlukan.', code: 'UNAUTHORIZED' },
+        { status: 401 }
+      );
+    }
+
     const json = await request.json();
     const payload = SynthesizeRequestSchema.parse(json);
 

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { createAdminClient, createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/server';
+import { isAuthenticatedAdminSession } from '@/lib/auth/admin-guard';
 import {
   formatWITADateTime,
   getWITAParts,
@@ -92,26 +93,6 @@ function resolveServiceKey(
     return packageType as ServicePackageKey;
   }
   return 'SINGLE_150K';
-}
-
-async function isAuthenticatedAdminSession(): Promise<boolean> {
-  try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) return false;
-
-    const adminEmailsEnv = process.env.ADMIN_EMAILS;
-    if (adminEmailsEnv && user.email) {
-      const allowedEmails = adminEmailsEnv.split(',').map((e) => e.trim().toLowerCase());
-      return allowedEmails.includes(user.email.toLowerCase());
-    }
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export async function POST(request: Request) {
@@ -370,8 +351,8 @@ export async function POST(request: Request) {
           service_label: serviceDef.label,
           service_category: serviceDef.category,
           clinic_domain: dualClinicSync.clinicDomain,
-          domain_patient_id: dualClinicSync.domainPatientId,
-          domain_mrn: dualClinicSync.mrn,
+          domain_patient_id: isAdminCaller ? dualClinicSync.domainPatientId : undefined,
+          domain_mrn: isAdminCaller ? dualClinicSync.mrn : undefined,
           session_format: resolvedFormat,
           price_idr: isPackageSession ? 0 : serviceDef.priceIdr,
           is_package_session: isPackageSession,
@@ -381,8 +362,8 @@ export async function POST(request: Request) {
           slot_start: payload.slot_start,
           slot_end: slotEndIso,
           time_formatted: formattedDateTime,
-          magic_token: magicToken,
-          pin_last4: pinLast4,
+          magic_token: isAdminCaller ? magicToken : undefined,
+          pin_last4: isAdminCaller ? pinLast4 : undefined,
           location: 'Jl. Batua Raya 10B No. 9, Makassar',
         },
         wa_delivery: {

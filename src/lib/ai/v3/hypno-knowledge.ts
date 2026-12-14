@@ -20,17 +20,17 @@ import type { HypnoValuePreference, VakogDominant } from '@/types/database';
 
 export const SOMATIC_EMOTION_MAP: Record<string, string> = {
   'Ulu Hati Panas/Perih':
-    'Sinyal aktivasi saraf simpatis pada sumbu otak-lambung (gut-brain axis), sering terkait kecemasan antisipatif, tekanan tanggung jawab, atau emosi yang ditahan terlalu lama.',
+    'Hubungan saraf pikiran dan lambung sedang terlalu aktif — sering dipicu rasa cemas menanti hal buruk, tekanan tanggung jawab, atau emosi yang lama dipendam.',
   'Dada Terhimpit':
-    'Ketegangan otot pernapasan dada & diafragma yang kerap muncul bersama rasa duka, takut kehilangan, atau beban batin yang terasa harus dipikul sendiri.',
+    'Otot dada dan sekat pernapasan menegang karena menyimpan rasa sedih, takut kehilangan, atau beban batin yang terasa harus dipikul sendirian.',
   'Leher Tercekat':
-    'Refleks protektif tenggorokan (globus sensation) yang sering berakar dari kalimat, kekecewaan, atau batas diri yang sulit diungkapkan.',
+    'Tenggorokan terasa mengganjal atau tercekat — kerap muncul saat banyak hal, kekecewaan, atau batasan diri yang sulit diucapkan.',
   'Kepala Berputar/Berat':
-    'Kelelahan kognitif akibat siklus overthinking berulang yang membuat sistem kewaspadaan otak (amigdala) enggan turun ke mode istirahat.',
+    'Pikiran terlalu lelah karena kebiasaan berpikir berlebihan (overthinking) terus-menerus sehingga tombol kewaspadaan di otak sulit mati untuk beristirahat.',
   'Perut Melilit':
-    'Respons kewaspadaan otonom (fight-or-flight) yang mengalihkan aliran darah dari pencernaan saat pikiran mendeteksi ancaman emosional.',
+    'Tubuh otomatis masuk ke mode siaga melindungi diri, sehingga aliran energi di pencernaan terganggu saat pikiran merasa ada ancaman atau tekanan.',
   'Tangan Dingin/Gemetar':
-    'Lonjakan adrenalin mikro pada pembuluh perifer sebagai tanda sistem saraf sedang berada dalam mode siaga tinggi.',
+    'Lonjakan ketegangan tubuh sesaat sebagai tanda sistem saraf sedang berada dalam mode siaga tinggi.',
 };
 
 export interface VakogInductionGuide {
@@ -44,31 +44,31 @@ export interface VakogInductionGuide {
 export const VAKOG_INDUCTION_LIBRARY: Record<VakogDominant, VakogInductionGuide> = {
   VISUAL: {
     vakog: 'VISUAL',
-    inductionStyle: 'Eye Fixation lembut + visualisasi cahaya hangat turun perlahan dari puncak kepala hingga ujung kaki.',
+    inductionStyle: 'Fokus tatapan titik nyaman + bayangan cahaya hangat yang turun perlahan dari kepala hingga ujung kaki.',
     deepeningMetaphor: 'Menuruni 10 anak tangga taman teduh menuju ruang tenang yang jernih dan terang lembut.',
     keyVerbs: ['bayangkan', 'lihat dengan jelas', 'amati warna', 'saksikan ketenangan'],
-    pacingInstruction: 'Gunakan deskripsi cahaya, warna lembut, dan pemandangan jernih dengan tempo suara stabil.',
+    pacingInstruction: 'Gunakan gambaran cahaya, warna lembut, dan pemandangan jernih dengan nada suara tenang stabil.',
   },
   AUDITORI: {
     vakog: 'AUDITORI',
-    inductionStyle: 'Pacing ritme suara tenang + fokus mendengarkan suara embusan napas dan jeda hening di antara kalimat.',
-    deepeningMetaphor: 'Hitungan mundur 10 ke 1 selaras dengan irama detak tenang dan gema suara lembut yang meredakan pikiran.',
+    inductionStyle: 'Menyesuaikan irama suara yang tenang + fokus mendengarkan bunyi embusan napas dan jeda hening di antara kalimat.',
+    deepeningMetaphor: 'Hitungan mundur 10 ke 1 selaras dengan detak tenang dan gema suara lembut yang menenangkan pikiran.',
     keyVerbs: ['dengarkan', 'rasakan irama', 'biarkan suara tenang ini', 'selaras dalam hening'],
-    pacingInstruction: 'Perlambat intonasi di akhir setiap kalimat, beri jeda 3–4 detik di setiap pergantian hitungan.',
+    pacingInstruction: 'Perlambat nada di akhir setiap kalimat, beri jeda 3–4 detik di setiap pergantian hitungan.',
   },
   KINESTETIK: {
     vakog: 'KINESTETIK',
-    inductionStyle: 'Progressive Muscle Relaxation (bahu jatuh, rahang melonggar) + kesadaran berat-hangat telapak tangan dan tarikan napas perut.',
+    inductionStyle: 'Melemaskan otot bertahap (bahu turun santai, rahang mengendur) + merasakan hangat-nyaman telapak tangan dan tarikan napas perut.',
     deepeningMetaphor: 'Rasa hangat dan nyaman yang mengalir turun seperti selimut lembut menyelimuti bahu, dada, hingga telapak kaki.',
     keyVerbs: ['rasakan', 'biarkan mengalir hangat', 'lepaskan beratnya', 'nikmati kelonggaran'],
-    pacingInstruction: 'Beri waktu klien benar-benar merasakan sensasi fisik bahu turun dan napas melambat sebelum melangkah.',
+    pacingInstruction: 'Beri waktu klien benar-benar merasakan bahu turun dan napas melambat sebelum melangkah.',
   },
   CAMPURAN: {
     vakog: 'CAMPURAN',
-    inductionStyle: 'Kombinasi fokus titik pandang lembut, ritme napas 4-6, dan sensasi bahu yang mulai terasa ringan dan hangat.',
+    inductionStyle: 'Gabungan fokus pandangan lembut, ritme napas 4-6, serta sensasi bahu yang mulai terasa ringan dan hangat.',
     deepeningMetaphor: 'Hitungan 10 ke 1 menyusuri jalan teduh sambil melihat cahaya tenang, mendengar hembusan angin, dan merasakan tubuh semakin rileks.',
     keyVerbs: ['bayangkan dan rasakan', 'dengarkan dalam tenang', 'biarkan tubuh dan pikiran selaras'],
-    pacingInstruction: 'Padukan sensasi napas, suara lembut, dan gambaran suasana nyaman secara seimbang.',
+    pacingInstruction: 'Padukan rasa nyaman napas, suara lembut, dan gambaran suasana aman secara seimbang.',
   },
 };
 

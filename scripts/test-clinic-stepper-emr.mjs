@@ -286,7 +286,8 @@ assert(
 );
 
 assert(
-  emrSrc.includes('Tandai Selesai & Kunci Catatan Sesi') &&
+  (emrSrc.includes('Selesaikan Sesi, Terbitkan Portal & Kunci Catatan') ||
+    emrSrc.includes('Tandai Selesai & Kunci Catatan Sesi')) &&
     emrSrc.includes('Ringkasan Sesi Sebelumnya') &&
     emrSrc.includes('LongitudinalProgressChart') &&
     emrSrc.includes('TotokAssessmentStepper') &&

@@ -4,9 +4,9 @@ import { createServerClient } from '@supabase/ssr';
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Only protect /admin (except /admin/login) and /api/admin/*
+  // Protect /admin (except /admin/login), /api/admin/*, and /api/agents/*
   const isAdminPage = pathname.startsWith('/admin') && !pathname.startsWith('/admin/login');
-  const isAdminApi = pathname.startsWith('/api/admin');
+  const isAdminApi = pathname.startsWith('/api/admin') || pathname.startsWith('/api/agents');
 
   if (!isAdminPage && !isAdminApi) {
     return NextResponse.next();
@@ -56,10 +56,23 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Check Email Whitelist if configured
-  const adminEmailsEnv = process.env.ADMIN_EMAILS;
-  if (adminEmailsEnv && user.email) {
-    const allowedEmails = adminEmailsEnv.split(',').map((e) => e.trim().toLowerCase());
+  // Check Email Whitelist (fail-closed in production if ADMIN_EMAILS is unset)
+  const adminEmailsEnv = (process.env.ADMIN_EMAILS || '').trim();
+  if (!adminEmailsEnv) {
+    if (process.env.NODE_ENV === 'production') {
+      if (isAdminApi) {
+        return NextResponse.json(
+          { error: 'Konfigurasi whitelist admin (ADMIN_EMAILS) belum diatur di server.', code: 'FORBIDDEN' },
+          { status: 403 }
+        );
+      }
+      return NextResponse.redirect(new URL('/admin/login?error=admin_whitelist_unconfigured', request.url));
+    }
+  } else if (user.email) {
+    const allowedEmails = adminEmailsEnv
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
     if (!allowedEmails.includes(user.email.toLowerCase())) {
       if (isAdminApi) {
         return NextResponse.json(
@@ -69,11 +82,19 @@ export async function middleware(request: NextRequest) {
       }
       return NextResponse.redirect(new URL('/admin/login?error=unauthorized_email', request.url));
     }
+  } else {
+    if (isAdminApi) {
+      return NextResponse.json(
+        { error: 'Akses ditolak: Akun admin tidak memiliki alamat email valid.', code: 'FORBIDDEN' },
+        { status: 403 }
+      );
+    }
+    return NextResponse.redirect(new URL('/admin/login?error=unauthorized_email', request.url));
   }
 
   return response;
 }
 
 export const config = {
-  matcher: ['/admin/:path*', '/api/admin/:path*'],
+  matcher: ['/admin/:path*', '/api/admin/:path*', '/api/agents/:path*'],
 };

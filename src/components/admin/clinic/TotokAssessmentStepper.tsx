@@ -52,6 +52,7 @@ const LOCATION_OPTIONS = [
   'Punggung Atas',
   'Pinggang Bawah',
   'Bokong/Paha',
+  'Tangan/Lengan',
   'Lutut/Betis',
   'Kaki/Telapak',
   'Kepala/Pusing',

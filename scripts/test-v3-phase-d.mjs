@@ -204,8 +204,9 @@ async function runTests() {
       printSrc.includes('Dokumen Pasien — Aman Dibagikan') &&
       printSrc.includes('Ahmad Jawahir Zain, CHt') &&
       printSrc.includes('Jl. Batua Raya 10B No. 9, Makassar') &&
-      printSrc.includes('0811-4433-27'),
-    'Kop resmi Ruang Pulih Makassar, identitas praktisi, & pemisahan label Dokumen Pasien vs Internal lengkap'
+      printSrc.includes('CLINIC_WA_DISPLAY') &&
+      !printSrc.includes('0811-4433-27'),
+    'Kop resmi Ruang Pulih Makassar, identitas praktisi, nomor publik resmi CLINIC_WA_DISPLAY, & pemisahan label Dokumen Pasien vs Internal lengkap'
   );
   assert(
     !pkgJson.includes('puppeteer') && !pkgJson.includes('jspdf') && !pkgJson.includes('pdfkit'),

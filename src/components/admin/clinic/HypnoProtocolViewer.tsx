@@ -20,6 +20,7 @@ import {
   Heart,
   Zap,
   Printer,
+  ChevronDown,
 } from 'lucide-react';
 import type { HypnoStage1Output, HypnoStage2Output } from '@/lib/ai/v3/staged-engine';
 import type { QualityAuditReport } from '@/lib/ai/v3/quality-critic';
@@ -97,6 +98,7 @@ export default function HypnoProtocolViewer({
   const [subTab, setSubTab] = useState<'SCRIPT' | 'TREASURE_MAP' | 'WA'>('SCRIPT');
   const [largeFont, setLargeFont] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
+  const [showClinicalDetails, setShowClinicalDetails] = useState(false);
 
   const hasStage1 = Boolean(stage1 && stage1.formulation_4p);
   const hasStage2 = Boolean(stage2 && stage2.practitioner_cockpit && stage2.patient_treasure_map);
@@ -327,27 +329,32 @@ export default function HypnoProtocolViewer({
                   )}
                   <div className="space-y-1">
                     <div className="font-black">
-                      Verdict Keamanan CHt: {stage1.safety_verdict}
+                      Status Kesiapan Sesi:{' '}
+                      {isContraindicated
+                        ? 'TIDAK DISARANKAN TRANCE — GROUNDING SADAR SAJA'
+                        : stage1.safety_verdict === 'HATI_HATI_STABILISASI'
+                        ? 'PERLU STABILISASI LEMBUT'
+                        : 'AMAN DILANJUTKAN'}
                     </div>
                     <p className="leading-relaxed">{stage1.session_1_breakthrough_focus}</p>
                     <p className="text-[11px] opacity-85">
-                      <strong>Kalibrasi VAKOG:</strong> {stage1.vakog_calibration}
+                      <strong>Gaya Komunikasi Klien:</strong> {stage1.vakog_calibration}
                     </p>
                   </div>
                 </div>
 
                 {stage1.delta_progress_analysis && (
                   <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-3.5 text-xs text-violet-950">
-                    <div className="font-extrabold mb-1">Analisis Progres SUDS Antar Sesi</div>
+                    <div className="font-extrabold mb-1">Perbandingan Progres Ketenangan Antar Sesi</div>
                     <p className="leading-relaxed">{stage1.delta_progress_analysis}</p>
                   </div>
                 )}
 
-                {/* Compact 4P Formulation Grid */}
+                {/* Plain-Language First 4P Formulation Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                   <div className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-3.5">
                     <div className="text-[10px] font-black uppercase text-indigo-700">
-                      1. Predisposing (Akar Kerentanan)
+                      1. Akar Kerentanan (Latar Belakang)
                     </div>
                     <p className="mt-1 text-gray-800 leading-relaxed">
                       {stage1.formulation_4p.predisposing}
@@ -355,7 +362,7 @@ export default function HypnoProtocolViewer({
                   </div>
                   <div className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-3.5">
                     <div className="text-[10px] font-black uppercase text-indigo-700">
-                      2. Precipitating (Pemicu Awal)
+                      2. Pemicu Awal Masalah
                     </div>
                     <p className="mt-1 text-gray-800 leading-relaxed">
                       {stage1.formulation_4p.precipitating}
@@ -363,7 +370,7 @@ export default function HypnoProtocolViewer({
                   </div>
                   <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5">
                     <div className="text-[10px] font-black uppercase text-amber-800">
-                      3. Perpetuating Loop (Lingkaran Pengulang)
+                      3. Kenapa Terus Berulang (Lingkaran Kebiasaan)
                     </div>
                     <p className="mt-1 text-gray-800 leading-relaxed">
                       {stage1.formulation_4p.perpetuating_loop}
@@ -371,7 +378,7 @@ export default function HypnoProtocolViewer({
                   </div>
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5">
                     <div className="text-[10px] font-black uppercase text-emerald-800">
-                      4. Protective Assets (Modal Kekuatan Klien)
+                      4. Modal Kekuatan Klien
                     </div>
                     <p className="mt-1 text-gray-800 leading-relaxed">
                       {stage1.formulation_4p.protective_assets}
@@ -379,14 +386,35 @@ export default function HypnoProtocolViewer({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 text-xs space-y-1">
-                  <div className="font-extrabold text-indigo-950">
-                    Kaitan Sinyal Somatik ↔ Emosi & Sudut Reframing
+                <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-extrabold text-indigo-950">
+                      Sudut Pandang Penenang Untuk Klien (Reframing)
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowClinicalDetails((prev) => !prev)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:underline"
+                    >
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          showClinicalDetails ? 'rotate-180' : ''
+                        }`}
+                      />
+                      <span>
+                        {showClinicalDetails ? 'Sembunyikan Detail Klinis' : 'Lihat Detail Klinis & Reaksi Tubuh'}
+                      </span>
+                    </button>
                   </div>
-                  <p className="text-gray-700">{stage1.somatic_emotion_link}</p>
                   <p className="text-indigo-900 font-semibold italic">
-                    Reframing: &ldquo;{stage1.reframing_angle}&rdquo;
+                    &ldquo;{stage1.reframing_angle}&rdquo;
                   </p>
+                  {showClinicalDetails && (
+                    <div className="pt-2 border-t border-gray-200 text-[11px] text-gray-700 space-y-1">
+                      <div className="font-bold text-gray-900">Kaitan Sinyal Tubuh ↔ Emosi (Psikosomatis):</div>
+                      <p>{stage1.somatic_emotion_link}</p>
+                    </div>
+                  )}
                 </div>
               </>
             )}

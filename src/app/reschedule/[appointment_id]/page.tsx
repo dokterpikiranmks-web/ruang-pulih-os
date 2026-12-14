@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, use } from 'react';
 import { Calendar, Clock, CheckCircle2, AlertCircle, Loader2, ArrowRight } from 'lucide-react';
-import { formatWITADate } from '@/lib/utils/timezone';
+import { formatWITADate, getWITAParts } from '@/lib/utils/timezone';
 
 interface SlotItem {
   slot_start: string;
@@ -23,19 +23,22 @@ export default function ReschedulePage({
 
   const [magicToken, setMagicToken] = useState('');
   const [isTokenVerified, setIsTokenVerified] = useState(false);
+  const [serviceCategory, setServiceCategory] = useState<'TOTOK_SARAF' | 'HIPNOTERAPI'>('TOTOK_SARAF');
+  const [serviceLabel, setServiceLabel] = useState<string>('');
 
-  // Available dates for next 7 days
+  // Available dates for next 7 days in WITA
   const [availableDates] = useState(() => {
     const dates: Array<{ dateStr: string; label: string; fullFormatted: string }> = [];
     const now = new Date();
     for (let i = 0; i < 7; i++) {
-      const d = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
+      const targetTime = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
+      const wita = getWITAParts(targetTime);
+      const year = wita.year;
+      const month = String(wita.month).padStart(2, '0');
+      const day = String(wita.day).padStart(2, '0');
       const dateStr = `${year}-${month}-${day}`;
 
-      let label = formatWITADate(d).split(',')[0];
+      let label = formatWITADate(targetTime).split(',')[0];
       if (i === 0) label = 'Hari Ini';
       else if (i === 1) label = 'Besok';
 
@@ -66,13 +69,13 @@ export default function ReschedulePage({
     }
   }, []);
 
-  const fetchSlots = useCallback(async (dateStr: string) => {
+  const fetchSlots = useCallback(async (dateStr: string, category: 'TOTOK_SARAF' | 'HIPNOTERAPI') => {
     setIsLoadingSlots(true);
     setSlotsError(null);
     setSelectedSlot(null);
 
     try {
-      const res = await fetch(`/api/appointments/slots?date=${dateStr}`);
+      const res = await fetch(`/api/appointments/slots?date=${dateStr}&service=${category}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal memuat jadwal.');
       setSlots(data.slots || []);
@@ -84,10 +87,38 @@ export default function ReschedulePage({
   }, []);
 
   useEffect(() => {
-    if (isTokenVerified) {
-      fetchSlots(selectedDate);
-    }
-  }, [selectedDate, isTokenVerified, fetchSlots]);
+    if (!isTokenVerified || !magicToken) return;
+    let cancelled = false;
+    (async () => {
+      let resolvedCategory: 'TOTOK_SARAF' | 'HIPNOTERAPI' = serviceCategory;
+      try {
+        const metaRes = await fetch(
+          `/api/appointments/reschedule?appointment_id=${encodeURIComponent(appointmentId)}&token=${encodeURIComponent(magicToken)}`
+        );
+        if (metaRes.ok) {
+          const metaJson = await metaRes.json();
+          if (!cancelled) {
+            if (metaJson.service_category === 'HIPNOTERAPI') {
+              resolvedCategory = 'HIPNOTERAPI';
+              setServiceCategory('HIPNOTERAPI');
+            }
+            if (metaJson.service_label) {
+              setServiceLabel(String(metaJson.service_label));
+            }
+          }
+        }
+      } catch {
+        // Ignore metadata fetch fallback
+      }
+      if (!cancelled) {
+        fetchSlots(selectedDate, resolvedCategory);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDate, isTokenVerified, magicToken, appointmentId]);
 
   const handleRescheduleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,7 +147,7 @@ export default function ReschedulePage({
       if (!res.ok) {
         if (res.status === 409) {
           setRescheduleError(data.error || 'Maaf, slot jam ini baru saja diambil pasien lain. Silakan pilih jam lainnya.');
-          fetchSlots(selectedDate);
+          fetchSlots(selectedDate, serviceCategory);
           return;
         }
         throw new Error(data.error || 'Gagal mengubah jadwal.');
@@ -204,6 +235,12 @@ export default function ReschedulePage({
         ) : (
           /* Date & Slot Picker */
           <div className="rounded-2xl border border-klinik-border bg-white p-6 shadow-sm md:p-8 space-y-6">
+            {serviceLabel && (
+              <div className="rounded-xl border border-klinik-border bg-klinik-surface px-3.5 py-2 text-xs font-semibold text-klinik-primary flex items-center justify-between">
+                <span>Layanan Terdaftar:</span>
+                <span className="font-bold">{serviceLabel}</span>
+              </div>
+            )}
             {/* 1. Date Selector */}
             <div>
               <label className="flex items-center gap-1.5 text-xs font-bold tracking-wider text-klinik-primary uppercase">

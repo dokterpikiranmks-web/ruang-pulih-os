@@ -4,6 +4,8 @@ import { cookies } from 'next/headers';
 import { createAdminClient } from '@/lib/supabase/server';
 import { verifyPatientSession } from '@/lib/patient/auth';
 import { runAgent7Monitor, type ProgressLogItem } from '@/lib/agents/agent7-monitor';
+import { getPractitionerWaNumber } from '@/lib/wa/receptionist-engine';
+import { sendWhatsAppViaFonnte } from '@/lib/wa/fonnte';
 
 export const dynamic = 'force-dynamic';
 
@@ -118,6 +120,28 @@ export async function POST(request: Request) {
         { error: 'Gagal menyimpan check-in harian.' },
         { status: 500 }
       );
+    }
+
+    // Immediate WA notification to practitioner if Agent 7 flags a RED alert (pain >= 8, BP >= 180/120, BS critical)
+    if (adaptationResult.alert_level === 'RED' && process.env.FONNTE_TOKEN) {
+      const practitionerPhone = getPractitionerWaNumber();
+      if (practitionerPhone) {
+        const bpStr =
+          payload.systolic_bp && payload.diastolic_bp
+            ? `${payload.systolic_bp}/${payload.diastolic_bp} mmHg`
+            : '-';
+        const bsStr = payload.blood_sugar_mgdl ? `${payload.blood_sugar_mgdl} mg/dL` : '-';
+        const alertMsg = `🚨 *ALERT DARURAT PASIEN (AGENT 7)*\n\nNama: *${patient.full_name}*\nSkala Nyeri: ${payload.pain_score}/10 | Tidur: ${payload.sleep_score}/10 | Stres: ${payload.stress_score}/10\nTensi: ${bpStr} | Gula Darah: ${bsStr}\nCatatan Pasien: ${payload.patient_note || '-'}\n\nRingkasan Alert: ${adaptationResult.alert_message || 'Butuh evaluasi segera'}\n\nMohon segera hubungi pasien atau pantau via dashboard admin Ruang Pulih.`;
+        try {
+          await sendWhatsAppViaFonnte({
+            target: practitionerPhone,
+            message: alertMsg,
+            timeoutMs: 4000,
+          });
+        } catch (waErr) {
+          console.warn('[Progress API] Failed to notify practitioner on RED alert:', waErr);
+        }
+      }
     }
 
     return NextResponse.json({

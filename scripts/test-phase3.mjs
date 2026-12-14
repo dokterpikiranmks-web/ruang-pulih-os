@@ -9,7 +9,7 @@
 
 import { calculateConfidenceScore } from '../src/lib/intake/confidence.ts';
 import { runAgent0Gatekeeper } from '../src/lib/agents/agent0-gatekeeper.ts';
-import { runAgent5Safety, MANDATORY_RX_GUARDRAIL } from '../src/lib/agents/agent5-safety.ts';
+import { buildTotokGroundedBrief } from '../src/lib/ai/v3/totok-knowledge.ts';
 import { runClinicalOrchestrator } from '../src/lib/agents/orchestrator.ts';
 import {
   calculateWAFollowUpTriggers,
@@ -151,58 +151,19 @@ assert(orchestratorRedFlag.red_flag_detected === true, 'Orchestrator mengembalik
 assert(orchestratorRedFlag.meta.loops_executed === 0, 'Orchestrator short-circuit dengan loops_executed === 0 (0 panggilan Agen 1-6)');
 assert(orchestratorRedFlag.protocol_phases.length === 0, 'Protocol phases kosong saat Red Flag aktif');
 
-// 2. Safety Auditor Guardrail Mandatori
-assert(
-  MANDATORY_RX_GUARDRAIL.includes('DILARANG KERAS menghentikan, mengurangi, atau mengubah dosis obat resep dokter'),
-  'Guardrail mandatori melarang tegas penghentian obat dokter tanpa instruksi dokter berlisensi'
-);
-
-// 3. Safety Auditor Traffic Light Evaluation
-const testProposals = [
-  {
-    agent_name: 'Agent 4 Nutrition',
-    focus: 'Nutrition',
-    recommendations: [
-      {
-        title: 'Puasa Ekstrem 48 Jam',
-        details: 'Puasa total tanpa kalori selama 48 jam berturut-turut',
-        rationale: 'Autofagi cepat',
-        category: 'NUTRITION',
-      },
-      {
-        title: 'Seduhan Rimpang Kunyit & Jahe Lembut',
-        details: 'Minuman rimpang hangat dengan kunyit dan sedikit jahe',
-        rationale: 'Anti-inflamasi alami',
-        category: 'NUTRITION',
-      },
-    ],
-  },
-  {
-    agent_name: 'Agent 3 Somatic',
-    focus: 'Biomechanics',
-    recommendations: [
-      {
-        title: 'Totok Saraf Area Leher & Tengkuk',
-        details: 'Manipulasi titik servikal untuk dekompresi',
-        rationale: 'Relaksasi myofasial',
-        category: 'SOMATIC',
-      },
-    ],
-  },
-];
-
-const safetyAuditResult = await runAgent5Safety(testProposals, {
-  full_name: 'Bapak Hipertensi Lambung',
-  complaint_category: 'GERD & Asam Lambung',
-  medications_json: [{ name: 'Amlodipine 5mg' }, { name: 'Omeprazole 20mg' }],
+// 2. V3 Safety Audit Matrix (menggantikan agent5-safety legacy yang sudah dipensiunkan)
+const briefV3Safety = buildTotokGroundedBrief({
+  subjective: { locations: ['Ulu Hati/Dada'], vas_score: 7 },
+  objective: { systolic_bp: 185, diastolic_bp: 112 },
+  safety: { regular_medications: ['Obat Tensi', 'Obat Lambung'], has_red_flag: false, red_flags: [] },
+  lifestyle: {},
 });
-
-const redAudits = safetyAuditResult.audits.filter((a) => a.traffic_light === 'RED');
-const yellowAudits = safetyAuditResult.audits.filter((a) => a.traffic_light === 'YELLOW');
-
-assert(redAudits.length >= 1, 'Item berisiko tinggi (Puasa Ekstrem) diberi label RED');
-assert(yellowAudits.length >= 1, 'Item interaksi obat (Amlodipine/Omeprazole) diberi label YELLOW');
-assert(safetyAuditResult.has_critical_conflict === true, 'Kritikal konflik terdeteksi jika terdapat item RED');
+assert(
+  briefV3Safety.hasHardRedFlag === true &&
+    briefV3Safety.matchedDrugs.length === 2 &&
+    briefV3Safety.matchedDrugs.every((d) => d.spacingRule.includes('2 jam') && d.herbalInteractionNote.length > 10),
+  'Matriks Keamanan V3 mendeteksi vital ekstrem + interaksi Obat Tensi & Obat Lambung beserta aturan jeda 2 jam'
+);
 
 // 4. Circuit Breaker `MAX_LOOPS = 3` Enforcement
 // Ketika dieksekusi melalui orchestrator, proposal berisiko RED harus dibersihkan sebelum mencapai konsensus akhir

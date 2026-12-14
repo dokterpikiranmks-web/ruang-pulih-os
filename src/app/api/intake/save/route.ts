@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/server';
 import { calculateConfidenceScore } from '@/lib/intake/confidence';
+import { verifyPatientSession } from '@/lib/patient/auth';
+import { isAuthenticatedAdminSession } from '@/lib/auth/admin-guard';
 import type { Json } from '@/types/database';
 
 export const dynamic = 'force-dynamic';
@@ -24,6 +27,18 @@ export async function POST(request: Request) {
   try {
     const json = await request.json();
     const payload = SaveIntakeSchema.parse(json);
+
+    const cookieStore = await cookies();
+    const sessionCookie = cookieStore.get('rp_patient_session')?.value;
+    const isPatientAuthed = verifyPatientSession(payload.magic_token, sessionCookie);
+    const isAdminAuthed = isPatientAuthed ? true : await isAuthenticatedAdminSession();
+
+    if (!isAdminAuthed) {
+      return NextResponse.json(
+        { error: 'Sesi tidak valid. Silakan verifikasi PIN 4 digit terlebih dahulu.', code: 'UNAUTHORIZED' },
+        { status: 401 }
+      );
+    }
 
     const admin = createAdminClient();
 

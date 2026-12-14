@@ -502,7 +502,68 @@ export interface CallGeminiJSONOptions<T> {
   totalBudgetMs?: number;
   maxCandidates?: number;
   disableThinking?: boolean;
+  thinkingBudget?: number;
+  useResponseSchema?: boolean;
   preferFast?: boolean;
+}
+
+/**
+ * Converts a Zod schema into a Gemini-compatible OpenAPI 3.0 JSON Schema object
+ * for native `generationConfig.responseSchema` enforcement.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function zodToGeminiSchema(schema: z.ZodTypeAny): Record<string, any> | undefined {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const def = (schema as any)?._def;
+  if (!def) return undefined;
+
+  switch (def.typeName) {
+    case 'ZodString':
+      return { type: 'STRING' };
+    case 'ZodNumber':
+      return { type: 'NUMBER' };
+    case 'ZodBoolean':
+      return { type: 'BOOLEAN' };
+    case 'ZodEnum':
+      return { type: 'STRING', enum: Array.isArray(def.values) ? def.values : [] };
+    case 'ZodLiteral':
+      return { type: 'STRING', enum: [String(def.value)] };
+    case 'ZodOptional':
+    case 'ZodDefault':
+      return zodToGeminiSchema(def.innerType);
+    case 'ZodNullable': {
+      const inner = zodToGeminiSchema(def.innerType);
+      return inner ? { ...inner, nullable: true } : { type: 'STRING', nullable: true };
+    }
+    case 'ZodArray': {
+      const itemSchema = zodToGeminiSchema(def.type) || { type: 'STRING' };
+      return { type: 'ARRAY', items: itemSchema };
+    }
+    case 'ZodObject': {
+      const shape = typeof def.shape === 'function' ? def.shape() : def.shape || {};
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const properties: Record<string, any> = {};
+      const required: string[] = [];
+      for (const key of Object.keys(shape)) {
+        const fieldZod = shape[key];
+        const fieldTypeName = fieldZod?._def?.typeName;
+        const converted = zodToGeminiSchema(fieldZod);
+        if (converted) {
+          properties[key] = converted;
+          if (fieldTypeName !== 'ZodOptional' && fieldTypeName !== 'ZodDefault') {
+            required.push(key);
+          }
+        }
+      }
+      return {
+        type: 'OBJECT',
+        properties,
+        ...(required.length > 0 ? { required } : {}),
+      };
+    }
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -582,7 +643,11 @@ export async function callGeminiJSON<T>(
     },
   ];
 
-  const buildPayload = (applyDisableThinking: boolean) => ({
+  const nativeResponseSchema = options.useResponseSchema
+    ? zodToGeminiSchema(options.schema)
+    : undefined;
+
+  const buildPayload = (thinkingBudgetValue: number | null, includeResponseSchema: boolean) => ({
     contents,
     systemInstruction: options.systemInstruction
       ? {
@@ -591,9 +656,12 @@ export async function callGeminiJSON<T>(
       : undefined,
     generationConfig: {
       responseMimeType: 'application/json',
+      ...(includeResponseSchema && nativeResponseSchema
+        ? { responseSchema: nativeResponseSchema }
+        : {}),
       temperature: options.temperature ?? 0.2,
       ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
-      ...(applyDisableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+      ...(thinkingBudgetValue !== null ? { thinkingConfig: { thinkingBudget: thinkingBudgetValue } } : {}),
     },
   });
 
@@ -637,27 +705,32 @@ export async function callGeminiJSON<T>(
         return Math.max(1000, Math.min(perAttemptTimeoutMs, remainingMs - 1000));
       };
 
-      const shouldDisableThinking =
-        Boolean(options.disableThinking) && supportsThinkingConfig(candidateModel);
+      const desiredThinkingBudget: number | null = supportsThinkingConfig(candidateModel)
+        ? typeof options.thinkingBudget === 'number'
+          ? options.thinkingBudget
+          : options.disableThinking
+          ? 0
+          : null
+        : null;
 
       let response = await executeFetchWithTimeout(
         url,
-        buildPayload(shouldDisableThinking),
+        buildPayload(desiredThinkingBudget, Boolean(nativeResponseSchema)),
         getAttemptTimeout()
       );
 
-      // If API rejects thinkingConfig with HTTP 400 on a specific model, retry once without thinkingConfig
-      if (!response.ok && response.status === 400 && shouldDisableThinking) {
+      // If API rejects thinkingConfig or responseSchema with HTTP 400, retry cleanly without advanced flags
+      if (!response.ok && response.status === 400 && (desiredThinkingBudget !== null || nativeResponseSchema)) {
         const errBody400 = await response.text();
         const remainingForRetry = deadlineAt !== null ? deadlineAt - Date.now() : perAttemptTimeoutMs;
         if (remainingForRetry >= MIN_REMAINING_BUDGET_MS) {
           console.warn(
-            `[Gemini Client] Model ${candidateModel} returned 400 with thinkingConfig (${errBody400.slice(0, 120)}). Retrying once without thinkingConfig.`
+            `[Gemini Client] Model ${candidateModel} returned 400 (${errBody400.slice(0, 120)}). Retrying cleanly without thinkingConfig/responseSchema.`
           );
-          response = await executeFetchWithTimeout(url, buildPayload(false), getAttemptTimeout());
+          response = await executeFetchWithTimeout(url, buildPayload(null, false), getAttemptTimeout());
         } else {
           markModelUnhealthy(candidateModel);
-          skippedModels.push(`${candidateModel} (400 thinkingConfig; insufficient budget to retry)`);
+          skippedModels.push(`${candidateModel} (400 config; insufficient budget to retry)`);
           break;
         }
       }
@@ -678,7 +751,7 @@ export async function callGeminiJSON<T>(
       const result = await response.json() as {
         candidates?: Array<{
           content?: {
-            parts?: Array<{ text?: string }>;
+            parts?: Array<{ text?: string; thought?: boolean }>;
           };
         }>;
         usageMetadata?: {
@@ -688,7 +761,11 @@ export async function callGeminiJSON<T>(
         };
       };
 
-      const candidateText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+      const parts = result.candidates?.[0]?.content?.parts || [];
+      const answerPart =
+        [...parts].reverse().find((p) => typeof p.text === 'string' && !p.thought) ||
+        parts.find((p) => typeof p.text === 'string');
+      const candidateText = answerPart?.text;
       if (!candidateText) {
         markModelUnhealthy(candidateModel);
         skippedModels.push(`${candidateModel} (empty text)`);

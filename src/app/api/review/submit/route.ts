@@ -34,7 +34,9 @@ export async function POST(request: Request) {
     const routedToGmaps = payload.rating >= 4;
     const gmapsUrl =
       process.env.NEXT_PUBLIC_GOOGLE_MAPS_REVIEW_URL ||
-      'https://maps.app.goo.gl/placeholder-ruang-pulih-makassar';
+      process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
+      process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
+      'https://maps.google.com/?q=Ruang+Pulih+Makassar';
 
     // 2. Insert or update in patient_reviews (Migration 002)
     const { data: reviewRecord, error: reviewError } = await admin

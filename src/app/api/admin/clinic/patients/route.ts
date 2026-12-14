@@ -15,7 +15,7 @@ import {
 import {
   buildPhoneSearchVariants,
   extractCleanComplaint,
-  isAppointmentCancelled,
+  isAppointmentNonVisited,
 } from '@/lib/appointments/repeat-booking';
 import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
 
@@ -166,7 +166,7 @@ async function buildLegacyFallbackDirectory(
     const domainAppts = apptsByPatient.get(pt.id) || [];
     if (domainAppts.length === 0) continue;
 
-    const activeAppts = domainAppts.filter((a) => !isAppointmentCancelled(a));
+    const activeAppts = domainAppts.filter((a) => !isAppointmentNonVisited(a));
     const latestAppt = activeAppts[0] || domainAppts[0];
     const intake = latestIntakeByPatient.get(pt.id) || null;
     const year = new Date(pt.created_at || Date.now()).getUTCFullYear();
@@ -202,7 +202,7 @@ async function buildLegacyFallbackDirectory(
       age: pt.age,
       gender: null,
       visit_count: activeAppts.length,
-      last_visit_date: latestAppt?.slot_start || null,
+      last_visit_date: activeAppts[0]?.slot_start || null,
       last_summary: summary,
       last_progress_label: null,
       last_progress_metric: {
@@ -327,25 +327,21 @@ export async function GET(request: Request) {
     const legacyAppts = (legacyApptsRes.data || []) as any[];
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const encByPatient = new Map<string, any[]>();
-    for (const enc of encounters) {
-      const pid = enc[fkColumn];
-      if (!pid) continue;
-      const arr = encByPatient.get(pid) || [];
-      arr.push(enc);
-      encByPatient.set(pid, arr);
-    }
-
+    const nonVisitedApptIds = new Set<string>();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const apptsByDomainOrLegacy = new Map<string, any[]>();
     for (const appt of legacyAppts) {
+      if (isAppointmentNonVisited(appt)) {
+        if (appt.id) nonVisitedApptIds.add(appt.id);
+        continue;
+      }
       const apptDomain = resolveClinicDomain({
         clinicDomain: appt.clinic_domain,
         packageType: appt.package_type,
         notes: appt.notes,
         slotStart: appt.slot_start,
       });
-      if (apptDomain !== domain || isAppointmentCancelled(appt)) continue;
+      if (apptDomain !== domain) continue;
 
       if (appt.domain_patient_id) {
         const arr = apptsByDomainOrLegacy.get(appt.domain_patient_id) || [];
@@ -356,6 +352,17 @@ export async function GET(request: Request) {
         arr.push(appt);
         apptsByDomainOrLegacy.set(`legacy:${appt.patient_id}`, arr);
       }
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const encByPatient = new Map<string, any[]>();
+    for (const enc of encounters) {
+      const pid = enc[fkColumn];
+      if (!pid) continue;
+      if (enc.appointment_id && nonVisitedApptIds.has(enc.appointment_id)) continue;
+      const arr = encByPatient.get(pid) || [];
+      arr.push(enc);
+      encByPatient.set(pid, arr);
     }
 
     const items: ClinicDirectoryPatientItem[] = rawList.map((pt) => {

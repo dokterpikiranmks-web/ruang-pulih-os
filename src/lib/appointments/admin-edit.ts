@@ -19,6 +19,7 @@ import {
   buildPreVisitReminderInserts,
   type WAQueueInsertRow,
 } from '@/lib/wa/reminders';
+import { hasActiveSlotCollision } from '@/lib/appointments/repeat-booking';
 
 export const EditAppointmentSchema = z.object({
   slot_start: z.string().min(10).optional(),
@@ -287,6 +288,23 @@ export async function applyAppointmentPatch(admin: any, appointmentId: string, p
         0
       );
 
+      const hasCollision = await hasActiveSlotCollision(
+        admin,
+        payload.slot_start,
+        newSlotEndIso,
+        { excludeAppointmentId: appointmentId }
+      );
+      if (hasCollision) {
+        return {
+          ok: false,
+          httpStatus: 409,
+          body: {
+            error: 'Slot sesi ini sudah terisi atau berbenturan dengan pasien lain. Pilih tanggal atau sesi lain.',
+            code: 'SLOT_ALREADY_BOOKED',
+          },
+        };
+      }
+
       updateData.slot_start = payload.slot_start;
       updateData.slot_end = newSlotEndIso;
       isSlotChanged = true;
@@ -435,26 +453,20 @@ export async function applyAppointmentPatch(admin: any, appointmentId: string, p
       .eq('status', 'PENDING');
 
     const nowMs = Date.now();
-    const gmapsUrl =
-      process.env.NEXT_PUBLIC_GOOGLE_MAPS_LOCATION_URL ||
-      process.env.NEXT_PUBLIC_GMAPS_REVIEW_URL ||
-      'https://maps.google.com/?q=Ruang+Pulih+Makassar';
-
     const newWaQueue: WAQueueInsertRow[] = [];
     let rescheduleMsg = '';
 
     if (payload.notify_patient_wa && effectivePatient.whatsapp) {
       const formattedDateTime = formatWITADateTime(slotStartDate);
-      const intakeUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com'}/intake/${effectivePatient.magic_token}`;
 
+      // 100% Fonnte Free safe: ZERO https:// URLs, ZERO /intake/, ZERO PIN
       rescheduleMsg = `Halo *${effectivePatient.full_name}*, jadwal ${activeServiceDef.category === 'HIPNOTERAPI' ? 'Konseling & Hipnoterapi Klinis' : 'terapi'} Anda di *Ruang Pulih Makassar* telah disesuaikan oleh praktisi:
 
-📅 *Jadwal Baru:* ${formattedDateTime}
-📍 *${activeFormat === 'ONLINE' ? 'Format:* Online Video Call' : `Alamat:* Jl. Batua Raya 10B No. 9, Makassar (Maps: ${gmapsUrl})`}
-🏷️ *Paket:* ${activeServiceDef.label}
+*Jadwal Baru:* ${formattedDateTime}
+*${activeFormat === 'ONLINE' ? 'Format:* Online via Video Call' : 'Lokasi Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari "Ruang Pulih Makassar" di Google Maps)'}
+*Paket:* ${activeServiceDef.label}
 
-Silakan lengkapi pra-pemeriksaan mandiri Anda sebelum hadir:
-🔗 ${intakeUrl} (PIN: ${effectivePatient.pin_last4})
+Catatan: Tidak perlu mengisi formulir dari HP — pemeriksaan & pendataan keluhan dilakukan langsung saat Anda tiba di klinik.
 
 Sampai jumpa di Ruang Pulih Makassar!`;
 
@@ -481,7 +493,6 @@ Sampai jumpa di Ruang Pulih Makassar!`;
           packageType: updatedAppt?.package_type || currentAppt.package_type,
           notes: updatedAppt?.notes ?? currentAppt.notes,
           nowMs,
-          gmapsUrl,
           hasBookingTicket: payload.notify_patient_wa,
         })
       );

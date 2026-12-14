@@ -25,6 +25,8 @@ import {
   Calendar,
   X,
   Eye,
+  ExternalLink,
+  MessageSquare,
 } from 'lucide-react';
 import type { ClinicDomain } from '@/types/database';
 import {
@@ -34,7 +36,8 @@ import {
   type LongitudinalProgressSummary,
 } from '@/lib/clinic/encounters';
 import { formatWITADateTime } from '@/lib/utils/timezone';
-import { extractCleanComplaint } from '@/lib/appointments/repeat-booking';
+import { extractCleanComplaint, parseSessionPackageTag } from '@/lib/appointments/repeat-booking';
+import { parseAppointmentServiceMeta } from '@/lib/utils/service-meta';
 import {
   getCurrentWitaDateAndTime,
   isUrgentAppointmentNotes,
@@ -67,6 +70,7 @@ interface DomainAppointmentRow {
   package_type?: string | null;
   status?: string | null;
   notes?: string | null;
+  amount_paid_idr?: number | null;
 }
 
 interface PendingAppointmentDraft {
@@ -211,10 +215,22 @@ export default function DualClinicPatientEmrPage({
   const [aiRunningStage, setAiRunningStage] = useState<0 | 1 | 2>(0);
   const [aiErrorState, setAiErrorState] = useState<{ stage: 1 | 2; message: string } | null>(null);
 
-  // Post-session closing form state
+  // Post-session closing & autopilot state
   const [postScore, setPostScore] = useState<number>(3);
   const [closingNotes, setClosingNotes] = useState<string>('');
   const [anchorCue, setAnchorCue] = useState<string>('');
+  const [amountPaidIdr, setAmountPaidIdr] = useState<number>(150000);
+  const [autopilotCompleteAppt, setAutopilotCompleteAppt] = useState<boolean>(true);
+  const [autopilotPublishPortal, setAutopilotPublishPortal] = useState<boolean>(true);
+  const [autopilotSendWa, setAutopilotSendWa] = useState<boolean>(true);
+  const [signAutopilotOutcome, setSignAutopilotOutcome] = useState<{
+    appointment_completed?: boolean;
+    amount_paid_idr?: number | null;
+    published_to_portal?: boolean;
+    wa_summary_sent?: boolean;
+    wa_summary_error?: string | null;
+    manual_wa_fallback_url?: string | null;
+  } | null>(null);
 
   // Controlled unlock modal state
   const [showUnlockModal, setShowUnlockModal] = useState(false);
@@ -389,7 +405,25 @@ export default function DualClinicPatientEmrPage({
       setClosingNotes(activeEncounter.practitioner_execution_notes || '');
       setAnchorCue('');
     }
-  }, [activeEncounter, isHipno]);
+    setSignAutopilotOutcome(null);
+    const linked = activeEncounter.appointment_id
+      ? appointmentById.get(activeEncounter.appointment_id) || null
+      : domainAppointments.find((a) => a.status === 'BOOKED' || a.status === 'CONFIRMED') || null;
+    if (linked) {
+      const meta = parseAppointmentServiceMeta({
+        package_type: linked.package_type,
+        notes: linked.notes,
+        slot_start: linked.slot_start,
+      });
+      const pkg = parseSessionPackageTag(linked.notes);
+      const paidVal = typeof linked.amount_paid_idr === 'number' ? linked.amount_paid_idr : 0;
+      setAmountPaidIdr(
+        paidVal > 0 ? paidVal : pkg.isPackageSession ? 0 : meta.priceIdr
+      );
+    } else {
+      setAmountPaidIdr(isHipno ? 300000 : 150000);
+    }
+  }, [activeEncounter, isHipno, appointmentById, domainAppointments]);
 
   const handleOpenNewEncounterModal = () => {
     const nowWita = getCurrentWitaDateAndTime();
@@ -623,6 +657,7 @@ export default function DualClinicPatientEmrPage({
     if (!activeEncounter) return;
     setIsSigning(true);
     setErrorMsg(null);
+    setSignAutopilotOutcome(null);
     try {
       const body = isHipno
         ? {
@@ -630,11 +665,19 @@ export default function DualClinicPatientEmrPage({
             suds_post: postScore,
             anchor_cue_established: anchorCue.trim() || null,
             session_response_notes: closingNotes.trim() || null,
+            amount_paid_idr: amountPaidIdr,
+            mark_appointment_completed: autopilotCompleteAppt,
+            publish_to_portal: autopilotPublishPortal,
+            send_wa_summary: autopilotSendWa,
           }
         : {
             domain,
             post_session_vas: postScore,
             practitioner_execution_notes: closingNotes.trim() || null,
+            amount_paid_idr: amountPaidIdr,
+            mark_appointment_completed: autopilotCompleteAppt,
+            publish_to_portal: autopilotPublishPortal,
+            send_wa_summary: autopilotSendWa,
           };
 
       const res = await fetch(`/api/admin/clinic/encounters/${activeEncounter.id}/sign`, {
@@ -645,8 +688,15 @@ export default function DualClinicPatientEmrPage({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal mengunci catatan sesi.');
 
+      if (data.autopilot) {
+        setSignAutopilotOutcome(data.autopilot);
+      }
       await fetchPatientEmr(activeEncounter.id);
-      showToast(`Sesi ke-${activeEncounter.visit_number} resmi dikunci (SIGNED_LOCKED).`);
+      showToast(
+        data.autopilot?.wa_summary_sent
+          ? `Sesi ke-${activeEncounter.visit_number} ditutup, Portal terbit & Ringkasan WA terkirim!`
+          : `Sesi ke-${activeEncounter.visit_number} resmi ditutup & dikunci (SIGNED_LOCKED).`
+      );
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -782,16 +832,6 @@ export default function DualClinicPatientEmrPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {patient?.legacy_patient_id && (
-              <Link
-                href={`/admin/patients/${patient.legacy_patient_id}`}
-                className="inline-flex items-center gap-1 rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                <span>Dewan Pakar AI</span>
-              </Link>
-            )}
-
             {patient && (
               <>
                 <button
@@ -1600,7 +1640,99 @@ export default function DualClinicPatientEmrPage({
                           className="w-full rounded-xl border border-gray-200 p-3 text-xs focus:border-klinik-primary focus:outline-hidden"
                         />
                       </div>
+
+                      {!isEncounterLocked && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-3">
+                          <div className="text-[11px] font-extrabold text-emerald-950 uppercase tracking-wide">
+                            Otomatisasi Penutupan Sesi 1-Klik (Autopilot)
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+                            <div>
+                              <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                                Kas Masuk / Pembayaran Diterima (Rp)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                step={1000}
+                                value={amountPaidIdr}
+                                onChange={(e) => setAmountPaidIdr(Math.max(0, Number(e.target.value) || 0))}
+                                className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-mono font-bold text-gray-900 focus:border-emerald-600 focus:outline-hidden"
+                              />
+                              <p className="text-[10px] text-gray-500 mt-0.5">
+                                Isi 0 jika sesi ini termasuk paket lunas sebelumnya.
+                              </p>
+                            </div>
+                            <div className="space-y-1.5 text-xs">
+                              <label className="flex items-center gap-2 cursor-pointer font-semibold text-gray-800">
+                                <input
+                                  type="checkbox"
+                                  checked={autopilotCompleteAppt}
+                                  onChange={(e) => setAutopilotCompleteAppt(e.target.checked)}
+                                  className="rounded accent-emerald-700 w-4 h-4"
+                                />
+                                <span>Tandai jadwal COMPLETED & jadwalkan WA H+3/H+7</span>
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer font-semibold text-gray-800">
+                                <input
+                                  type="checkbox"
+                                  checked={autopilotPublishPortal}
+                                  onChange={(e) => setAutopilotPublishPortal(e.target.checked)}
+                                  className="rounded accent-emerald-700 w-4 h-4"
+                                />
+                                <span>Terbitkan Peta Pemulihan 21 Hari ke Portal Pasien</span>
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer font-semibold text-gray-800">
+                                <input
+                                  type="checkbox"
+                                  checked={autopilotSendWa}
+                                  onChange={(e) => setAutopilotSendWa(e.target.checked)}
+                                  className="rounded accent-emerald-700 w-4 h-4"
+                                />
+                                <span>Kirim Ringkasan Panduan Rumah via WA otomatis (Bebas Link)</span>
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </fieldset>
+
+                    {signAutopilotOutcome && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="font-extrabold">
+                            Status Autopilot Penutupan Sesi:
+                          </div>
+                          <div className="text-[11px] flex flex-wrap gap-2">
+                            {signAutopilotOutcome.appointment_completed && (
+                              <span>✓ Jadwal COMPLETED (Rp {(signAutopilotOutcome.amount_paid_idr || 0).toLocaleString('id-ID')})</span>
+                            )}
+                            {signAutopilotOutcome.published_to_portal && (
+                              <span>✓ Terbit di Portal Pasien</span>
+                            )}
+                            {signAutopilotOutcome.wa_summary_sent ? (
+                              <span className="font-bold text-emerald-800">✓ Ringkasan WA Terkirim via Fonnte</span>
+                            ) : (
+                              <span className="font-semibold text-amber-800">
+                                ⚠ WA otomatis tertunda ({signAutopilotOutcome.wa_summary_error || 'Fonnte nonaktif'})
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {signAutopilotOutcome.manual_wa_fallback_url && !signAutopilotOutcome.wa_summary_sent && (
+                          <a
+                            href={signAutopilotOutcome.manual_wa_fallback_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 shrink-0"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            <span>Kirim Ringkasan via WA</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    )}
 
                     {!isEncounterLocked && (
                       <div className="flex justify-end pt-1">
@@ -1619,7 +1751,7 @@ export default function DualClinicPatientEmrPage({
                           ) : (
                             <Lock className="h-4 w-4" />
                           )}
-                          <span>Tandai Selesai & Kunci Catatan Sesi</span>
+                          <span>Selesaikan Sesi, Terbitkan Portal & Kunci Catatan</span>
                         </button>
                       </div>
                     )}

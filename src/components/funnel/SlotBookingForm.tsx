@@ -23,6 +23,7 @@ import {
   type ServicePackageKey,
   type SessionFormat,
 } from '@/lib/utils/service-meta';
+import { getWITAParts } from '@/lib/utils/timezone';
 
 export interface BookingSuccessData {
   appointment_id: string;
@@ -39,8 +40,8 @@ export interface BookingSuccessData {
   slot_start: string;
   slot_end: string;
   time_formatted: string;
-  magic_token: string;
-  pin_last4: string;
+  magic_token?: string;
+  pin_last4?: string;
   location: string;
 }
 
@@ -112,16 +113,17 @@ export default function SlotBookingForm({
     ];
 
     for (let i = 0; i < 7; i++) {
-      const d = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
+      const targetTime = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
+      const wita = getWITAParts(targetTime);
+      const year = wita.year;
+      const month = String(wita.month).padStart(2, '0');
+      const day = String(wita.day).padStart(2, '0');
       const dateStr = `${year}-${month}-${day}`;
 
       dates.push({
         dateStr,
-        dayLabel: i === 0 ? 'Hari Ini' : dayNames[d.getDay()],
-        dateLabel: `${d.getDate()} ${monthNames[d.getMonth()]}`,
+        dayLabel: i === 0 ? 'Hari Ini' : dayNames[wita.dayOfWeek],
+        dateLabel: `${wita.day} ${monthNames[wita.month - 1]}`,
         isToday: i === 0,
       });
     }

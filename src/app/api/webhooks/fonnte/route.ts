@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { normalizeIndonesianPhone } from '@/lib/utils/phone';
+import { buildExactPhoneCandidates } from '@/lib/appointments/repeat-booking';
 import { sendWhatsAppViaFonnte } from '@/lib/wa/fonnte';
 import {
   hasClinicTrigger,
@@ -75,6 +76,23 @@ async function notifyPractitionerHandover(params: {
 
 export async function POST(request: Request) {
   try {
+    // 0. Optional shared webhook secret check (only enforced if FONNTE_WEBHOOK_SECRET is configured)
+    const configuredSecret = (process.env.FONNTE_WEBHOOK_SECRET || '').trim();
+    if (configuredSecret) {
+      const url = new URL(request.url);
+      const querySecret = url.searchParams.get('secret') || '';
+      const headerSecret =
+        request.headers.get('x-fonnte-secret') ||
+        request.headers.get('x-webhook-secret') ||
+        '';
+      if (querySecret !== configuredSecret && headerSecret !== configuredSecret) {
+        return NextResponse.json(
+          { status: 'unauthorized', reason: 'invalid_webhook_secret' },
+          { status: 401 }
+        );
+      }
+    }
+
     // 1. Defensive Parsing of Fonnte Payload (JSON or FormData)
     let payload: Record<string, unknown> = {};
 
@@ -169,7 +187,10 @@ export async function POST(request: Request) {
       }
 
       if (session.status === 'PAUSED') {
-        if (session.paused_until && new Date(session.paused_until) > now) {
+        const allowBookingControlReply = /\b(reschedule|ubah jadwal|pindah jadwal|ganti jadwal|batal|cancel|siap hadir|siap datang|jadi datang)\b/i.test(
+          rawMessage
+        );
+        if (session.paused_until && new Date(session.paused_until) > now && !allowBookingControlReply) {
           return NextResponse.json({ status: 'ignored', reason: 'session_paused' });
         }
         await admin
@@ -187,9 +208,34 @@ export async function POST(request: Request) {
       !session ||
       now.getTime() - new Date(session.last_interaction_at).getTime() > 24 * 60 * 60 * 1000;
 
-    // 6. Strict Trigger Gate for Mixed Safe Mode
+    // 6. Strict Trigger Gate for Mixed Safe Mode (also allows active booked patients replying confirm/reschedule/cancel)
     if (isSessionExpired && botMode === 'MIXED_SAFE') {
-      const isTriggered = hasClinicTrigger(rawMessage, triggerKeywords);
+      let isTriggered = hasClinicTrigger(rawMessage, triggerKeywords);
+      if (!isTriggered) {
+        const isBookingReplyCue = /\b(reschedule|ubah jadwal|pindah jadwal|ganti jadwal|batal|cancel|siap hadir|siap datang|insyaallah datang|jadi datang)\b/i.test(
+          rawMessage
+        );
+        if (isBookingReplyCue) {
+          const { data: matchedPatient } = await admin
+            .from('patients')
+            .select('id')
+            .in('whatsapp', buildExactPhoneCandidates(phone))
+            .limit(1)
+            .maybeSingle();
+          if (matchedPatient?.id) {
+            const { data: upcoming } = await admin
+              .from('appointments')
+              .select('id')
+              .eq('patient_id', matchedPatient.id)
+              .in('status', ['BOOKED', 'CONFIRMED'])
+              .gte('slot_start', new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString())
+              .limit(1);
+            if (Array.isArray(upcoming) && upcoming.length > 0) {
+              isTriggered = true;
+            }
+          }
+        }
+      }
       if (!isTriggered) {
         return NextResponse.json({ status: 'ignored', reason: 'no_clinic_trigger' });
       }
@@ -360,13 +406,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ status: 'handled', action: 'emergency_handover' });
     }
 
-    // 9. Fetch Recent Chat History (Last 10 messages)
-    const { data: recentLogs } = await admin
+    // 9. Fetch Recent Chat History (Last 12 newest messages, re-ordered chronologically)
+    const { data: recentLogsDesc } = await admin
       .from('wa_bot_messages')
       .select('role, content, created_at')
       .eq('session_phone', phone)
-      .order('created_at', { ascending: true })
-      .limit(10);
+      .order('created_at', { ascending: false })
+      .limit(12);
+    const recentLogs = Array.isArray(recentLogsDesc) ? [...recentLogsDesc].reverse() : [];
 
     const chatHistory = (recentLogs || []).map((m) => ({
       role: m.role as 'user' | 'assistant' | 'system',

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { processWaQueueBatch } from '@/lib/wa/queue-processor';
+import { backfillMissingRemindersForActiveAppointments } from '@/lib/wa/reminders';
 import { isAuthorizedCronRequest } from '@/lib/wa/cron-auth';
 
 export const dynamic = 'force-dynamic';
@@ -16,9 +17,19 @@ async function handleCronRequest(request: Request) {
     }
 
     const admin = createAdminClient();
-    const summary = await processWaQueueBatch(admin, { limit: 10 });
+    let backfillSummary: Record<string, unknown> | null = null;
+    try {
+      backfillSummary = await backfillMissingRemindersForActiveAppointments(admin);
+    } catch (bfErr) {
+      console.warn('[CRON WA] Backfill warning:', bfErr);
+    }
 
-    return NextResponse.json(summary);
+    const summary = await processWaQueueBatch(admin, { limit: 25 });
+
+    return NextResponse.json({
+      ...summary,
+      backfill: backfillSummary,
+    });
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
     console.error('[CRON WA] Unexpected error:', errMsg);

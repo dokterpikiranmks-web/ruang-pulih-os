@@ -18,6 +18,7 @@ import {
   buildSafePatientPrintModel,
   type PrintDocumentMode,
 } from '@/lib/clinic/print-isolation';
+import { CLINIC_WA_DISPLAY } from '@/lib/config/clinic';
 
 const SCRIPT_SEGMENT_TITLES = [
   { key: '1_pretalk_safety', title: 'Segmen 1 — Pre-Talk & Rasa Aman' },
@@ -384,7 +385,7 @@ export default function ClinicA4PrintPage({
                       </div>
                       <div className="text-xs font-bold text-slate-700">{doc.clinicSubtitle}</div>
                       <div className="text-[10.5px] text-slate-500 mt-0.5">
-                        Praktisi: <strong>Ahmad Jawahir Zain, CHt</strong> • Jl. Batua Raya 10B No. 9, Makassar • WA: 0811-4433-27
+                        Praktisi: <strong>Ahmad Jawahir Zain, CHt</strong> • Jl. Batua Raya 10B No. 9, Makassar • WA: {CLINIC_WA_DISPLAY}
                       </div>
                     </div>
                   </div>
@@ -725,7 +726,7 @@ export default function ClinicA4PrintPage({
                     </p>
                     <p>
                       Konfirmasi jadwal sesi evaluasi berikutnya via WA Admin Ruang Pulih Makassar:
-                      <strong> 0811-4433-27</strong>.
+                      <strong> {CLINIC_WA_DISPLAY}</strong>.
                     </p>
                   </div>
 

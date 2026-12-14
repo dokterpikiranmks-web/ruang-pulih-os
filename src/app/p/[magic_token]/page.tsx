@@ -23,6 +23,7 @@ import {
   ChevronRight,
   ExternalLink,
   ShieldAlert,
+  Star,
 } from 'lucide-react';
 import { formatWITADateTime, formatWITATime } from '@/lib/utils/timezone';
 import { buildClinicWaUrl, CLINIC_WA_DISPLAY_COMPACT } from '@/lib/config/clinic';
@@ -118,8 +119,25 @@ export default function PatientPortalPage({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [appointment, setAppointment] = useState<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [activeAppointment, setActiveAppointment] = useState<any>(null);
+  const [reviewStatus, setReviewStatus] = useState<{
+    eligible_appointment_id: string | null;
+    has_review: boolean;
+    rating: number | null;
+    service_label: string | null;
+  } | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [protocol, setProtocol] = useState<any>(null);
   const [progressLogs, setProgressLogs] = useState<ProgressLog[]>([]);
+
+  // In-Portal Review Form State
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewText, setReviewText] = useState<string>('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [reviewResult, setReviewResult] = useState<{
+    routed_to_gmaps: boolean;
+    gmaps_url?: string | null;
+  } | null>(null);
 
   // Navigation Tab State
   const [activeTab, setActiveTab] = useState<'ROOT_CAUSE' | 'PROGRESS' | 'PROTOCOL' | 'APPOINTMENT'>('ROOT_CAUSE');
@@ -159,6 +177,8 @@ export default function PatientPortalPage({
       if (data.success) {
         setPatientData(data.patient);
         setAppointment(data.appointment);
+        setActiveAppointment(data.active_appointment || null);
+        setReviewStatus(data.review_status || null);
         setProtocol(data.protocol);
         setProgressLogs(data.progress_logs || []);
 
@@ -385,7 +405,14 @@ export default function PatientPortalPage({
           </div>
 
           <button
-            onClick={() => setIsLocked(true)}
+            onClick={async () => {
+              try {
+                await fetch('/api/patient/logout', { method: 'POST' });
+              } catch {
+                // Ignore network failure on local lock
+              }
+              setIsLocked(true);
+            }}
             className="p-2.5 bg-white/10 hover:bg-white/20 rounded-2xl text-white/80 transition-colors"
             title="Kunci Aplikasi"
           >
@@ -425,7 +452,7 @@ export default function PatientPortalPage({
                 : 'hover:text-klinik-primary'
             }`}
           >
-            Protokol
+            Peta 21 Hari
           </button>
           <button
             onClick={() => setActiveTab('APPOINTMENT')}
@@ -546,13 +573,29 @@ export default function PatientPortalPage({
 
                 {/* Patient Plain-Language Explanation */}
                 {protocol?.summary && (
-                  <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
-                    <h3 className="font-bold text-klinik-primary font-serif mb-2 text-base">
+                  <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 space-y-3">
+                    <h3 className="font-bold text-klinik-primary font-serif text-base">
                       Penjelasan Akar Masalah Tubuh Anda
                     </h3>
                     <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-line">
                       {protocol.summary}
                     </p>
+                    {protocol?.score_summary && (
+                      <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-950 flex items-center justify-between">
+                        <span className="font-semibold">
+                          {protocol.score_summary.metric_label} (Sesi ke-{protocol.visit_number || 1}):
+                        </span>
+                        <span className="font-black">
+                          {protocol.score_summary.pre ?? '-'} → {protocol.score_summary.post ?? '-'} / 10
+                        </span>
+                      </div>
+                    )}
+                    {protocol?.anchor_cue && (
+                      <div className="rounded-2xl bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 text-xs text-indigo-950">
+                        <span className="font-bold block mb-0.5">Kalimat Jangkar Tenang Anda:</span>
+                        <span>"{protocol.anchor_cue}"</span>
+                      </div>
+                    )}
                   </div>
                 )}
               </>
@@ -1225,22 +1268,22 @@ export default function PatientPortalPage({
         {/* =================================================================== */}
         {activeTab === 'APPOINTMENT' && (
           <div className="space-y-4">
-            {/* Active Appointment Card */}
-            {appointment ? (
+            {/* Active Appointment Card (for Reschedule) */}
+            {activeAppointment ? (
               <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100">
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs bg-klinik-primary/10 text-klinik-primary font-bold px-2.5 py-0.5 rounded-full">
                     Tiket Sesi Aktif
                   </span>
                   <span className="text-xs font-semibold text-gray-500 uppercase">
-                    {appointment.status}
+                    {activeAppointment.status}
                   </span>
                 </div>
 
                 <div className="space-y-2.5 text-xs text-gray-700 mb-4">
                   <div className="flex items-center gap-2">
                     <Calendar className="w-4 h-4 text-klinik-gold" />
-                    <span>{formatWITADateTime(appointment.slot_start)}</span>
+                    <span>{formatWITADateTime(activeAppointment.slot_start)}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1260,12 +1303,27 @@ export default function PatientPortalPage({
                 </div>
 
                 <Link
-                  href={`/reschedule/${appointment.id}`}
+                  href={`/reschedule/${activeAppointment.id}?token=${encodeURIComponent(magicToken)}`}
                   className="w-full py-3 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold rounded-2xl text-xs transition-colors flex items-center justify-center gap-2"
                 >
                   <RotateCcw className="w-4 h-4 text-amber-700" />
                   <span>Pindah Jadwal (Reschedule 1-Klik)</span>
                 </Link>
+              </div>
+            ) : appointment ? (
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs bg-emerald-50 text-emerald-800 font-bold px-2.5 py-0.5 rounded-full">
+                    Riwayat Sesi Terakhir
+                  </span>
+                  <span className="text-xs font-semibold text-gray-500 uppercase">
+                    {appointment.status}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-xs text-gray-700">
+                  <Calendar className="w-4 h-4 text-klinik-gold" />
+                  <span>{formatWITADateTime(appointment.slot_start)}</span>
+                </div>
               </div>
             ) : (
               <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 text-center">
@@ -1278,6 +1336,106 @@ export default function PatientPortalPage({
                 >
                   Jadwalkan Sesi Terapi Baru
                 </Link>
+              </div>
+            )}
+
+            {/* In-Portal Post-Session Star Review Card */}
+            {reviewStatus?.eligible_appointment_id && !reviewStatus.has_review && !reviewResult && (
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-amber-200 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Star className="w-5 h-5 text-amber-500 fill-amber-400" />
+                  <h3 className="font-bold text-sm text-klinik-primary font-serif">
+                    Bagaimana Kenyamanan Sesi Terakhir Anda?
+                  </h3>
+                </div>
+                <p className="text-xs text-gray-600">
+                  Masukan Anda sangat berarti untuk meningkatkan pelayanan Ruang Pulih Makassar.
+                </p>
+                <div className="flex items-center gap-2">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setReviewRating(star)}
+                      className="p-1.5 rounded-xl border border-gray-200 hover:bg-amber-50 transition"
+                    >
+                      <Star
+                        className={`w-6 h-6 ${
+                          star <= reviewRating
+                            ? 'text-amber-500 fill-amber-400'
+                            : 'text-gray-300'
+                        }`}
+                      />
+                    </button>
+                  ))}
+                  <span className="ml-auto text-xs font-bold text-amber-700">
+                    {reviewRating} / 5 Bintang
+                  </span>
+                </div>
+                <textarea
+                  rows={2}
+                  value={reviewText}
+                  onChange={(e) => setReviewText(e.target.value)}
+                  placeholder="Ceritakan pengalaman atau rasa nyaman tubuh Anda setelah sesi..."
+                  className="w-full text-xs p-3 border border-gray-200 rounded-xl focus:border-klinik-primary outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={isSubmittingReview}
+                  onClick={async () => {
+                    if (!reviewStatus?.eligible_appointment_id) return;
+                    setIsSubmittingReview(true);
+                    try {
+                      const res = await fetch('/api/review/submit', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          appointment_id: reviewStatus.eligible_appointment_id,
+                          rating: reviewRating,
+                          feedback_text: reviewText.trim(),
+                        }),
+                      });
+                      const data = await res.json();
+                      if (res.ok && data.success) {
+                        setReviewResult({
+                          routed_to_gmaps: Boolean(data.routed_to_gmaps),
+                          gmaps_url: data.gmaps_url || null,
+                        });
+                      }
+                    } finally {
+                      setIsSubmittingReview(false);
+                    }
+                  }}
+                  className="w-full py-2.5 bg-klinik-primary text-white font-bold text-xs rounded-xl hover:bg-klinik-primary/90 transition disabled:opacity-50"
+                >
+                  {isSubmittingReview ? 'Mengirim Penilaian...' : 'Kirim Penilaian Sesi'}
+                </button>
+              </div>
+            )}
+
+            {reviewResult && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-3xl p-5 space-y-2.5 text-xs text-emerald-950">
+                <p className="font-bold">Terima kasih atas penilaian dan kepercayaan Anda!</p>
+                {reviewResult.routed_to_gmaps && reviewResult.gmaps_url ? (
+                  <div className="space-y-2">
+                    <p>
+                      Jika berkenan, Anda juga dapat membagikan ulasan singkat Anda di Google Maps agar membantu lebih banyak warga Makassar menemukan Ruang Pulih:
+                    </p>
+                    <a
+                      href={reviewResult.gmaps_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-white font-bold hover:bg-emerald-700"
+                    >
+                      <span>Tulis Ulasan di Google Maps</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                ) : (
+                  <p>
+                    Masukan Anda telah diterima langsung oleh praktisi kami sebagai bahan evaluasi pelayanan.
+                  </p>
+                )}
               </div>
             )}
 

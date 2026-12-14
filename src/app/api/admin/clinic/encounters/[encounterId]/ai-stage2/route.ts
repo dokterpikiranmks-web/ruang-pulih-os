@@ -118,6 +118,30 @@ export async function POST(
     const patient = patientRes.data || { full_name: 'Pasien Klinik', mrn: null, age: null, gender: null };
     const prevEnc = Array.isArray(prevEncRes.data) ? prevEncRes.data[0] || null : null;
 
+    let longitudinalHomeLogs: Array<{
+      pain_score: number;
+      sleep_score: number;
+      stress_score: number;
+      systolic_bp?: number | null;
+      diastolic_bp?: number | null;
+      blood_sugar_mgdl?: number | null;
+      logged_at: string;
+    }> = [];
+    if (patient.legacy_patient_id) {
+      const { data: logs } = await admin
+        .from('progress_logs')
+        .select('pain_score, sleep_score, stress_score, systolic_bp, diastolic_bp, blood_sugar_mgdl, logged_at')
+        .eq('patient_id', patient.legacy_patient_id)
+        .order('logged_at', { ascending: false })
+        .limit(5);
+      longitudinalHomeLogs = logs || [];
+    }
+
+    const masterMedHist =
+      typeof patient.medical_history_json?.summary === 'string'
+        ? patient.medical_history_json.summary
+        : null;
+
     // 5. Execute Domain-Isolated Stage 2 Generator + Quality Critic
     if (isHipno) {
       const stage1Validated = HypnoStage1Schema.parse(rawStage1);
@@ -151,6 +175,7 @@ export async function POST(
                 session_response_notes: prevEnc.session_response_notes ?? null,
               }
             : null,
+          longitudinalHomeLogs,
         },
         stage1Validated,
         { budgetMs: STAGE_WALL_CLOCK_BUDGET_MS }
@@ -207,6 +232,8 @@ export async function POST(
                 practitioner_execution_notes: prevEnc.practitioner_execution_notes ?? null,
               }
             : null,
+          longitudinalHomeLogs,
+          masterMedicalHistory: masterMedHist,
         },
         stage1Validated,
         { budgetMs: STAGE_WALL_CLOCK_BUDGET_MS }

@@ -32,6 +32,8 @@ import {
   CalendarDays,
   Database,
   Zap,
+  Trash2,
+  ChevronDown,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { formatWITADateTime, formatWITATime, getWITAParts } from '@/lib/utils/timezone';
@@ -56,6 +58,7 @@ import QuickFollowUpBookingModal, {
 } from '@/components/admin/QuickFollowUpBookingModal';
 import WaBotControlPanel from '@/components/admin/WaBotControlPanel';
 import ClinicPatientDirectory from '@/components/admin/ClinicPatientDirectory';
+import DatabaseCleanupModal from '@/components/admin/DatabaseCleanupModal';
 
 interface AppointmentRecord {
   id: string;
@@ -161,6 +164,9 @@ export default function AdminDashboardPage() {
   const [manualBookingUrgentDefault, setManualBookingUrgentDefault] = useState(false);
   const [editingAppointment, setEditingAppointment] = useState<AppointmentRecord | null>(null);
   const [followUpPatient, setFollowUpPatient] = useState<PreselectedRepeatPatient | null>(null);
+  const [isCleanupModalOpen, setIsCleanupModalOpen] = useState(false);
+  const [showSystemMonitor, setShowSystemMonitor] = useState(false);
+  const [queueScope, setQueueScope] = useState<'TODAY_UPCOMING' | 'ALL'>('TODAY_UPCOMING');
 
   // WA Reminder Queue Status & Manual Trigger
   const [waQueueStatus, setWaQueueStatus] = useState<{
@@ -234,10 +240,11 @@ export default function AdminDashboardPage() {
         .limit(10);
       setAdaptationAlerts((alertData || []) as any[]);
 
-      // 4. Fetch internal reviews (stars 1-3)
+      // 4. Fetch internal reviews (stars 1-3 strictly)
       const { data: revData } = await supabase
         .from('patient_reviews')
         .select('id, rating, feedback_text, created_at, patients(full_name, whatsapp)')
+        .lte('rating', 3)
         .order('created_at', { ascending: false })
         .limit(10);
       setInternalReviews((revData || []) as any[]);
@@ -251,13 +258,14 @@ export default function AdminDashboardPage() {
         .limit(10);
       setFailedWaQueue((failData || []) as any[]);
 
-      // 6. Fetch live WA reminder queue status, Fonnte device health, BOOKING ticket statuses & clinic assessment completion
+      // 6. Fetch live WA reminder queue status, Fonnte device health, V3 EMR completion, & BOOKING tickets
       try {
         const apptIds = list.map((a) => a.id).slice(0, 50);
         const patientIds = Array.from(new Set(list.map((a) => a.patient_id).filter(Boolean))).slice(0, 80);
-        const [qRes, hRes, bookingQRes, intakeDoneRes, protocolDoneRes] = await Promise.all([
+        const [qRes, hRes, v3MetaRes, bookingQRes, intakeDoneRes, protocolDoneRes] = await Promise.all([
           fetch('/api/admin/wa-queue/status', { cache: 'no-store' }),
           fetch('/api/admin/wa-bot/health', { cache: 'no-store' }),
+          fetch('/api/admin/dashboard-meta', { cache: 'no-store' }),
           apptIds.length > 0
             ? supabase
                 .from('wa_queue')
@@ -291,6 +299,13 @@ export default function AdminDashboardPage() {
           const hData = await hRes.json();
           setFonnteHealth(hData);
         }
+        const assessedMap: Record<string, boolean> = {};
+        if (v3MetaRes.ok) {
+          const v3Meta = await v3MetaRes.json();
+          for (const legacyId of v3Meta?.assessed_legacy_patient_ids || []) {
+            if (legacyId) assessedMap[legacyId] = true;
+          }
+        }
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const ticketRows = (bookingQRes as any)?.data || [];
         const map: Record<string, BookingTicketStatus> = {};
@@ -305,7 +320,6 @@ export default function AdminDashboardPage() {
         }
         setBookingTicketMap(map);
 
-        const assessedMap: Record<string, boolean> = {};
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         for (const row of (intakeDoneRes as any)?.data || []) {
           if (row.patient_id) assessedMap[row.patient_id] = true;
@@ -524,7 +538,20 @@ export default function AdminDashboardPage() {
 
   const visitSequenceMap = computeAppointmentVisitSequenceMap(appointments);
 
+  const nowWitaTodayParts = getWITAParts(new Date());
+  const todayStartWitaMs = new Date(
+    `${nowWitaTodayParts.year}-${String(nowWitaTodayParts.month).padStart(2, '0')}-${String(
+      nowWitaTodayParts.day
+    ).padStart(2, '0')}T00:00:00+08:00`
+  ).getTime();
+
   const filteredAppointments = workspaceAppointments.filter((a) => {
+    if (queueScope === 'TODAY_UPCOMING' && filterStatus === 'ALL') {
+      const slotMs = new Date(a.slot_start).getTime();
+      const isTodayOrFuture = !isNaN(slotMs) && slotMs >= todayStartWitaMs;
+      const isPendingToday = a.status === 'BOOKED' || a.status === 'CONFIRMED';
+      if (!isTodayOrFuture && !isPendingToday) return false;
+    }
     if (filterStatus === 'ALL') return true;
     if (filterStatus === 'CANCELLED') return isEffectiveCancelled(a);
     return a.status === filterStatus;
@@ -556,7 +583,17 @@ export default function AdminDashboardPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setIsCleanupModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100 transition"
+              title="Hapus data uji coba, jadwal batal/tidak datang, atau log antrean lama"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Bersihkan DB</span>
+            </button>
+
             <button
               type="button"
               onClick={fetchDashboardData}
@@ -916,87 +953,54 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
-        {/* WA Reminder Queue Monitor & Live Fonnte Health Banner */}
-        <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-xs space-y-3">
-          {fonnteHealth && (
-            <div
-              className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                fonnteHealth.status === 'CONNECTED'
-                  ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
-                  : 'border-red-300 bg-red-50 text-red-950'
-              }`}
+        {/* Collapsible WA Reminder Queue Monitor & Live Fonnte Health Banner */}
+        <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSystemMonitor((prev) => !prev)}
+              className="flex flex-wrap items-center gap-2 text-left"
             >
-              <div className="flex items-center gap-2 flex-wrap">
+              <BellRing className="h-4 w-4 text-emerald-700" />
+              <span className="text-xs sm:text-sm font-bold text-klinik-primary">
+                Monitor Sistem & Antrean WA
+              </span>
+              {fonnteHealth && (
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
                     fonnteHealth.status === 'CONNECTED'
                       ? 'bg-emerald-600 text-white'
                       : 'bg-red-600 text-white'
                   }`}
                 >
-                  {fonnteHealth.status === 'CONNECTED'
-                    ? `Fonnte: CONNECTED (${fonnteHealth.device || CLINIC_WA_DISPLAY})`
-                    : `Fonnte: ${fonnteHealth.status}`}
-                </span>
-                {fonnteHealth.package && (
-                  <span className="text-[11px] font-semibold opacity-80">
-                    Paket: {fonnteHealth.package}
-                  </span>
-                )}
-                {fonnteHealth.reason && (
-                  <span className="text-[11px] font-medium text-red-800">
-                    — {fonnteHealth.reason}
-                  </span>
-                )}
-              </div>
-              {fonnteHealth.quota !== undefined && (
-                <span className="text-[11px] font-mono opacity-75">
-                  Kuota: {fonnteHealth.quota}
+                  Fonnte: {fonnteHealth.status}
                 </span>
               )}
-            </div>
-          )}
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <BellRing className="h-4 w-4 text-emerald-700" />
-                <h2 className="text-sm font-bold text-klinik-primary">
-                  Monitor Antrean Pengingat WA (H-1 & H-2 Jam WITA)
-                </h2>
-                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-                  PENDING Hari Ini/Besok: {waQueueStatus?.pending_reminders_today_tomorrow ?? 0}
-                  {waQueueStatus ? ` (H-1: ${waQueueStatus.pending_h_minus_1} • H-2j: ${waQueueStatus.pending_h_minus_2h})` : ''}
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                PENDING: {waQueueStatus?.pending_reminders_today_tomorrow ?? 0}
+              </span>
+              {(waQueueStatus?.pending_error_count ?? 0) > 0 && (
+                <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-800">
+                  ⚠ Error: {waQueueStatus?.pending_error_count}
                 </span>
-                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                  Terkirim 24j: {waQueueStatus?.sent_24h_count ?? 0}
-                </span>
-                {(waQueueStatus?.pending_error_count ?? 0) > 0 && (
-                  <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-800">
-                    ⚠ Retry/Error: {waQueueStatus?.pending_error_count}
-                  </span>
-                )}
-                {(waQueueStatus?.missing_reminders_count ?? 0) > 0 && (
-                  <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
-                    Jadwal Tanpa Reminder: {waQueueStatus?.missing_reminders_count}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-klinik-muted">
-                Total antrean PENDING aktif: <strong>{waQueueStatus?.pending_total ?? 0}</strong> pesan. Jendela kirim presisi: H-1 (16:00–21:59 WITA) & H-2 jam (60–165 menit sebelum sesi).
-              </p>
-            </div>
+              )}
+              <ChevronDown
+                className={`h-4 w-4 text-gray-400 transition-transform ${
+                  showSystemMonitor ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
 
             <button
               type="button"
               onClick={handleRunWaQueueCheck}
               disabled={isCheckingWaQueue}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition disabled:opacity-50 shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 transition disabled:opacity-50 shrink-0"
             >
               {isCheckingWaQueue ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Memeriksa & Mengirim...</span>
+                  <span>Memeriksa...</span>
                 </>
               ) : (
                 <>
@@ -1010,6 +1014,52 @@ export default function AdminDashboardPage() {
           {waCheckResultMsg && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-medium text-emerald-900">
               {waCheckResultMsg}
+            </div>
+          )}
+
+          {showSystemMonitor && (
+            <div className="pt-2 border-t border-emerald-100 space-y-2.5 text-xs">
+              {fonnteHealth && (
+                <div
+                  className={`rounded-xl border px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                    fonnteHealth.status === 'CONNECTED'
+                      ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+                      : 'border-red-300 bg-red-50 text-red-950'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold">
+                      Perangkat: {fonnteHealth.device || CLINIC_WA_DISPLAY}
+                    </span>
+                    {fonnteHealth.package && (
+                      <span className="text-[11px] opacity-80">Paket: {fonnteHealth.package}</span>
+                    )}
+                    {fonnteHealth.reason && (
+                      <span className="text-[11px] text-red-800">— {fonnteHealth.reason}</span>
+                    )}
+                  </div>
+                  {fonnteHealth.quota !== undefined && (
+                    <span className="text-[11px] font-mono opacity-75">Kuota: {fonnteHealth.quota}</span>
+                  )}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2 text-[11px] text-klinik-muted">
+                <span>
+                  H-1 PENDING: <strong>{waQueueStatus?.pending_h_minus_1 ?? 0}</strong>
+                </span>
+                <span>•</span>
+                <span>
+                  H-2j PENDING: <strong>{waQueueStatus?.pending_h_minus_2h ?? 0}</strong>
+                </span>
+                <span>•</span>
+                <span>
+                  Terkirim 24j: <strong>{waQueueStatus?.sent_24h_count ?? 0}</strong>
+                </span>
+                <span>•</span>
+                <span>
+                  Total PENDING aktif: <strong>{waQueueStatus?.pending_total ?? 0}</strong>
+                </span>
+              </div>
             </div>
           )}
         </div>
@@ -1067,8 +1117,33 @@ export default function AdminDashboardPage() {
                 <span>+ Pasien Urgent / Di Luar Jadwal</span>
               </button>
 
-              {/* Filter pills */}
-              <div className="flex flex-wrap gap-1.5 text-xs">
+              {/* Date Scope + Status Filter pills */}
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <div className="inline-flex rounded-lg bg-gray-100 p-0.5 mr-1">
+                  <button
+                    type="button"
+                    onClick={() => setQueueScope('TODAY_UPCOMING')}
+                    className={`rounded-md px-2 py-1 text-[11px] font-bold transition ${
+                      queueScope === 'TODAY_UPCOMING'
+                        ? 'bg-white text-klinik-primary shadow-2xs'
+                        : 'text-gray-500 hover:text-gray-800'
+                    }`}
+                  >
+                    Hari Ini & Aktif
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQueueScope('ALL')}
+                    className={`rounded-md px-2 py-1 text-[11px] font-bold transition ${
+                      queueScope === 'ALL'
+                        ? 'bg-white text-klinik-primary shadow-2xs'
+                        : 'text-gray-500 hover:text-gray-800'
+                    }`}
+                  >
+                    Semua ({workspaceAppointments.length})
+                  </button>
+                </div>
+
                 {['ALL', 'CONFIRMED', 'BOOKED', 'COMPLETED', 'NO_SHOW', 'CANCELLED'].map((st) => (
                   <button
                     key={st}
@@ -1151,7 +1226,7 @@ export default function AdminDashboardPage() {
                     });
                     const visitSeq = visitSequenceMap[appt.id];
                     const sessionPkgMeta = parseSessionPackageTag(appt.notes);
-                    const totalActiveVisitsForPatient = visitSeq?.totalVisits || 1;
+                    const totalActiveVisitsForPatient = visitSeq?.totalVisits ?? 0;
                     const cleanComplaint = extractCleanComplaint({ appointmentNotes: appt.notes });
                     const apptDomain = getAppointmentDomain(appt);
                     const isUrgentAppt = isUrgentAppointmentNotes(appt.notes);
@@ -1509,10 +1584,14 @@ export default function AdminDashboardPage() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => router.push(`/admin/patients/${alert.patient_id}`)}
+                      onClick={() => {
+                        const matched = appointments.find((a) => a.patient_id === alert.patient_id);
+                        const dom = matched ? getAppointmentDomain(matched) : activeDirectoryDomain;
+                        router.push(`/admin/clinic/${dom}/patients/${alert.patient_id}`);
+                      }}
                       className="text-klinik-primary font-bold hover:underline inline-flex items-center gap-1"
                     >
-                      <span>Lihat Rekam Medis</span>
+                      <span>Buka Rekam Medis V3</span>
                       <ChevronRight className="h-3 w-3" />
                     </button>
                   </div>
@@ -1751,6 +1830,15 @@ export default function AdminDashboardPage() {
         appointment={editingAppointment}
         onClose={() => setEditingAppointment(null)}
         onSuccess={() => {
+          fetchDashboardData();
+        }}
+      />
+
+      {/* Database Cleanup / Safe Purge Modal */}
+      <DatabaseCleanupModal
+        isOpen={isCleanupModalOpen}
+        onClose={() => setIsCleanupModalOpen(false)}
+        onCleaned={() => {
           fetchDashboardData();
         }}
       />

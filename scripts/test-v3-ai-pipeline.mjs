@@ -87,8 +87,8 @@ async function runTests() {
     'ai-stage2 mengekspor runtime = nodejs, maxDuration = 60, guard SIGNED_LOCKED, & cek STAGE1_REQUIRED'
   );
   assert(
-    STAGE_WALL_CLOCK_BUDGET_MS <= 36_000,
-    `Hard wall-clock budget <= 36.000 ms (tercatat: ${STAGE_WALL_CLOCK_BUDGET_MS} ms)`
+    STAGE_WALL_CLOCK_BUDGET_MS <= 45_000,
+    `Hard wall-clock budget <= 45.000 ms (tercatat: ${STAGE_WALL_CLOCK_BUDGET_MS} ms, aman di bawah maxDuration=60s)`
   );
 
   // ---------------------------------------------------------------------------

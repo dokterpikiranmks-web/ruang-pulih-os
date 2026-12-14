@@ -22,12 +22,18 @@ import {
   encodeServiceNotes,
   inferSlotDurationMinutes,
   isHipnoterapiSlotTime,
+  parseAppointmentServiceMeta,
   SERVICE_PACKAGE_CATALOG,
   toDbPackageType,
   type ServiceCategory,
   type ServicePackageKey,
   type SessionFormat,
 } from '@/lib/utils/service-meta';
+import {
+  buildExactPhoneCandidates,
+  hasActiveSlotCollision,
+  isAppointmentNonVisited,
+} from '@/lib/appointments/repeat-booking';
 import { syncAppointmentToDualClinic } from '@/lib/clinic/dual-clinic';
 import { buildPreVisitReminderInserts } from '@/lib/wa/reminders';
 
@@ -95,13 +101,21 @@ export const DEFAULT_TRIGGER_KEYWORDS = [
 ];
 
 export const GeminiReceptionistResponseSchema = z.object({
-  reply_text: z.string().describe('Teks balasan ramah dalam bahasa Indonesia santun, ringkas 2-4 paragraf'),
-  action: z.enum(['CONTINUE_CONVERSATION', 'CREATE_BOOKING', 'REQUEST_HUMAN']),
+  reply_text: z.string().describe('Teks balasan ramah dalam bahasa Indonesia santun, ringkas 2-4 paragraf, tanpa URL https://'),
+  action: z.enum([
+    'CONTINUE_CONVERSATION',
+    'CREATE_BOOKING',
+    'CONFIRM_ATTENDANCE',
+    'RESCHEDULE_BOOKING',
+    'CANCEL_BOOKING',
+    'REQUEST_HUMAN',
+  ]),
   service_route: z.enum(['TOTOK_SARAF', 'HIPNOTERAPI', 'AMBIGUOUS']).nullable().optional(),
   handover_reason: z
     .enum(['CRISIS', 'MEDICAL_EMERGENCY', 'COMPLEX_CLINICAL', 'ONLINE_OR_HIGH_TICKET_PAYMENT', 'USER_REQUEST'])
     .nullable()
     .optional(),
+  reschedule_slot_start: z.string().nullable().optional(), // ISO 8601 (+08:00) for RESCHEDULE_BOOKING
   booking_data: z
     .object({
       full_name: z.string().nullable().optional(),
@@ -849,8 +863,6 @@ export async function executeAutoBooking(params: {
     slotStart: params.slotStart,
   });
   const formattedDateTime = formatWITADateTime(slotStartDate);
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ruangpulihmakassar.com';
-  const intakeUrl = `${baseUrl}/intake/${magicToken}`;
 
   // 4. Enqueue reminders to wa_queue using dual-service reminder builder
   const queueInserts = buildPreVisitReminderInserts({
@@ -870,7 +882,7 @@ export async function executeAutoBooking(params: {
     await admin.from('wa_queue').insert(queueInserts);
   }
 
-  // 5. Generate dual-service confirmation ticket message
+  // 5. Generate dual-service confirmation ticket message (100% Fonnte Free safe: ZERO https:// URLs, ZERO /intake/, ZERO PIN)
   let confirmationMessage = '';
 
   if (serviceDef.category === 'HIPNOTERAPI') {
@@ -881,53 +893,43 @@ export async function executeAutoBooking(params: {
     };
     const packageLabel = hipnoLabelMap[serviceKey] || serviceDef.label;
 
-    confirmationMessage = `Alhamdulillah, terima kasih Bapak/Ibu *${params.fullName}*. Reservasi jadwal *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah tercatat! 🌿
+    confirmationMessage = `Alhamdulillah, terima kasih Bapak/Ibu *${params.fullName}*. Reservasi jadwal *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah tercatat!
 
-📋 *TIKET JADWAL SESI:*
-• *Nama Klien:* ${params.fullName}
-• *Jadwal Sesi:* ${formattedDateTime}
-• *Pilihan Layanan:* ${packageLabel}
-• *Format:* Offline di Klinik
-• *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Panakkukang / Batua)
-• *Peta Google Maps:* https://maps.google.com/?q=Ruang+Pulih+Makassar
+*TIKET JADWAL SESI:*
+- *Nama Klien:* ${params.fullName}
+- *Jadwal Sesi:* ${formattedDateTime}
+- *Pilihan Layanan:* ${packageLabel}
+- *Format:* ${sessionFormat === 'ONLINE' ? 'Online via Video Call' : 'Offline di Klinik'}
+- *Lokasi Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari "Ruang Pulih Makassar" di Google Maps)
 
-💡 *Catatan Penting Sebelum Sesi:*
+*Catatan Penting Sebelum Sesi:*
 - Hipnoterapi Klinis dilakukan dalam kondisi *100% sadar penuh, nyaman, dan terkendali* (bukan tidur/tidak sadar).
 - Hindari konsumsi kafein berlebih 2 jam sebelum sesi agar tubuh lebih rileks.
-- Mohon hadir 10 menit lebih awal.
+- ${sessionFormat === 'ONLINE' ? 'Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : 'Mohon hadir 10 menit lebih awal.'}
+- Tidak perlu mengisi formulir dari HP; asesmen awal dilakukan langsung bersama praktisi kami (Bapak Ahmad Jawahir Zain, CHt) saat sesi dimulai.
 
-📝 *Kuesioner Awal (60 Detik):*
-Agar praktisi kami (Bapak Ahmad Jawahir Zain, CHt) dapat mempelajari konteks keluhan sebelum sesi dimulai:
-👉 ${intakeUrl}
-*(Gunakan 4 digit terakhir nomor WhatsApp Anda: **${pinLast4}** sebagai PIN masuk)*
-
-Sampai bertemu di Ruang Pulih Makassar. Semoga hati dan tubuh semakin tenang & pulih!`;
+Jika ada perubahan jadwal, silakan balas pesan ini. Sampai bertemu dan semoga hati serta tubuh semakin tenang & pulih!`;
   } else {
     const packageLabel =
       serviceKey === 'SINGLE_150K'
         ? '1 Sesi Totok Saraf Awal (Rp 150.000 / 60 Menit)'
         : 'Paket Pemulihan 3 Sesi Totok Saraf (Rp 400.000 - Hemat Rp 50.000)';
 
-    confirmationMessage = `Alhamdulillah, terima kasih Bapak/Ibu *${params.fullName}*. Reservasi jadwal terapi Anda di *Ruang Pulih Makassar* telah berhasil terdaftar! 🌿
+    confirmationMessage = `Alhamdulillah, terima kasih Bapak/Ibu *${params.fullName}*. Reservasi jadwal terapi Anda di *Ruang Pulih Makassar* telah berhasil terdaftar!
 
-📋 *TIKET JADWAL KEDATANGAN:*
-• *Nama Pasien:* ${params.fullName}
-• *Jadwal Terapi:* ${formattedDateTime}
-• *Pilihan Paket:* ${packageLabel}
-• *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Panakkukang / Batua)
-• *Peta Google Maps:* https://maps.google.com/?q=Ruang+Pulih+Makassar
+*TIKET JADWAL KEDATANGAN:*
+- *Nama Pasien:* ${params.fullName}
+- *Jadwal Terapi:* ${formattedDateTime}
+- *Pilihan Paket:* ${packageLabel}
+- *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari "Ruang Pulih Makassar" di Google Maps)
 
-💡 *Panduan Sebelum Datang:*
+*Panduan Sebelum Datang:*
 - Kenakan pakaian santai / longgar (kaos & celana training).
 - Hindari makan berat 1 jam sebelum terapi.
 - Mohon hadir 10 menit lebih awal.
+- Tidak perlu mengisi formulir dari HP; pemeriksaan & pendataan keluhan dilakukan langsung saat Anda tiba di klinik.
 
-📝 *Kuesioner Singkat (60 Detik):*
-Agar praktisi kami dapat mempelajari riwayat keluhan Anda sebelum tiba, silakan lengkapi formulir awal di sini:
-👉 ${intakeUrl}
-*(Gunakan 4 digit terakhir nomor WhatsApp Anda: **${pinLast4}** sebagai PIN masuk)*
-
-Sampai bertemu di klinik. Jika ingin mengubah jadwal, silakan hubungi kami kembali. Semoga lekas pulih!`;
+Sampai bertemu di klinik. Jika ingin mengubah jadwal, silakan balas pesan ini. Semoga lekas pulih!`;
   }
 
   return {
@@ -948,7 +950,13 @@ export async function processReceptionistChat(params: {
   chatHistory: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
 }): Promise<{
   replyText: string;
-  action: 'CONTINUE_CONVERSATION' | 'CREATE_BOOKING' | 'REQUEST_HUMAN';
+  action:
+    | 'CONTINUE_CONVERSATION'
+    | 'CREATE_BOOKING'
+    | 'CONFIRM_ATTENDANCE'
+    | 'RESCHEDULE_BOOKING'
+    | 'CANCEL_BOOKING'
+    | 'REQUEST_HUMAN';
   serviceRoute: ServiceRoute;
   handoverReason?: HandoverReason;
   leadSummary?: string;
@@ -968,8 +976,46 @@ export async function processReceptionistChat(params: {
     };
   }
 
-  // 2. Fetch real-time available slots for both services
+  // 2. Fetch real-time available slots + sender's active upcoming appointment (for self-confirm / reschedule / cancel)
   const slotData = await getUpcomingWITASlots(7);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let activeUpcomingAppt: any = null;
+  try {
+    const admin = createAdminClient();
+    const phoneCandidates = buildExactPhoneCandidates(params.phone);
+    const { data: matchedPatient } = await admin
+      .from('patients')
+      .select('id, full_name, whatsapp')
+      .in('whatsapp', phoneCandidates)
+      .limit(1)
+      .maybeSingle();
+
+    if (matchedPatient?.id) {
+      const twoHoursAgoIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+      const { data: appts } = await admin
+        .from('appointments')
+        .select('id, patient_id, slot_start, slot_end, package_type, status, notes')
+        .eq('patient_id', matchedPatient.id)
+        .in('status', ['BOOKED', 'CONFIRMED'])
+        .gte('slot_start', twoHoursAgoIso)
+        .order('slot_start', { ascending: true })
+        .limit(3);
+
+      activeUpcomingAppt =
+        (appts || []).find((a: { status?: string | null; notes?: string | null }) => !isAppointmentNonVisited(a)) ||
+        null;
+      if (activeUpcomingAppt) {
+        activeUpcomingAppt.patient_full_name = matchedPatient.full_name;
+      }
+    }
+  } catch (apptLookupErr) {
+    console.warn('[Receptionist Engine] Active appointment lookup warning:', apptLookupErr);
+  }
+
+  const activeApptContextText = activeUpcomingAppt
+    ? `\nJADWAL AKTIF PASIEN INI SAAT INI:\n- ID: ${activeUpcomingAppt.id}\n- Nama: ${activeUpcomingAppt.patient_full_name || params.senderName || 'Pasien'}\n- Jadwal Terdaftar: ${formatWITADateTime(new Date(activeUpcomingAppt.slot_start))}\n- Layanan: ${parseAppointmentServiceMeta({ package_type: activeUpcomingAppt.package_type, notes: activeUpcomingAppt.notes, slot_start: activeUpcomingAppt.slot_start }).label}\n- Status: ${activeUpcomingAppt.status}\n`
+    : '\nJADWAL AKTIF PASIEN INI SAAT INI: Tidak ada jadwal aktif mendatang.\n';
 
   const systemInstruction = `Anda adalah AI Resepsionis & Asisten Administrasi resmi dari "Ruang Pulih Makassar", yang melayani 2 jalur layanan dalam 1 nomor resmi klinik:
 1. JALUR 1: Totok Saraf & Terapi Holistik
@@ -1033,8 +1079,14 @@ ATURAN KEPUTUSAN ACTION & HANDOVER
    - Klien bercerita trauma sangat panjang / pertanyaan klinis kompleks / minta bicara langsung dengan praktisi -> handover_reason: "COMPLEX_CLINICAL" atau "USER_REQUEST".
    - Klien ingin booking sesi ONLINE (luar Makassar) atau meminta rekening/transfer untuk paket Rp 600rb - Rp 1,5jt -> handover_reason: "ONLINE_OR_HIGH_TICKET_PAYMENT".
    - Set action: "REQUEST_HUMAN", sampaikan dengan sopan bahwa pesan diteruskan langsung ke praktisi (Bapak Ahmad Jawahir Zain, CHt).
-3. CONTINUE_CONVERSATION:
-   - Jika info belum lengkap, masih perlu edukasi/klarifikasi jalur ambigu, atau slot yang dipilih tidak tersedia.`;
+3. CONFIRM_ATTENDANCE / RESCHEDULE_BOOKING / CANCEL_BOOKING (HANYA jika JADWAL AKTIF PASIEN INI ada):
+   - Jika pasien membalas konfirmasi akan datang ("siap hadir", "insyaAllah datang", "iya jadi besok") -> set action: "CONFIRM_ATTENDANCE".
+   - Jika pasien meminta ubah/geser/pindah jadwal ke salah satu slot yang Tersedia -> set action: "RESCHEDULE_BOOKING" dan isi reschedule_slot_start (ISO 8601 +08:00). Jika jam yang diminta penuh/tidak tersedia, gunakan action: "CONTINUE_CONVERSATION" dan tawarkan slot tersedia terdekat.
+   - Jika pasien menyatakan batal/cancel -> set action: "CANCEL_BOOKING" dan balas dengan sopan tanpa menyertakan tautan http/https.
+4. CONTINUE_CONVERSATION:
+   - Jika info belum lengkap, masih perlu edukasi/klarifikasi jalur ambigu, atau slot yang dipilih tidak tersedia.
+5. DILARANG menyertakan URL/tautan https:// atau http:// di dalam reply_text.
+${activeApptContextText}`;
 
   const historyParts = params.chatHistory
     .map((m) => `${m.role === 'user' ? 'Pasien' : 'Admin'}: ${m.content}`)
@@ -1090,6 +1142,140 @@ Berikan respon JSON terstruktur sesuai schema.`;
       };
     }
 
+    // Handle Self-Service Attendance Confirmation / Reschedule / Cancel for Active Appointment
+    if (activeUpcomingAppt) {
+      const admin = createAdminClient();
+      const apptMeta = parseAppointmentServiceMeta({
+        package_type: activeUpcomingAppt.package_type,
+        notes: activeUpcomingAppt.notes,
+        slot_start: activeUpcomingAppt.slot_start,
+      });
+
+      if (parsed.action === 'CONFIRM_ATTENDANCE') {
+        await admin
+          .from('appointments')
+          .update({ status: 'CONFIRMED' })
+          .eq('id', activeUpcomingAppt.id);
+
+        const cleanReply = (parsed.reply_text ||
+          `Baik Bapak/Ibu *${activeUpcomingAppt.patient_full_name || params.senderName || ''}*, kehadiran Anda pada *${formatWITADateTime(new Date(activeUpcomingAppt.slot_start))}* sudah kami konfirmasi di jadwal praktisi. Sampai bertemu di Ruang Pulih Makassar!`).replace(/https?:\/\/\S+/gi, '').trim();
+
+        return {
+          replyText: cleanReply,
+          action: 'CONFIRM_ATTENDANCE',
+          serviceRoute: apptMeta.category === 'HIPNOTERAPI' ? 'HIPNOTERAPI' : 'TOTOK_SARAF',
+          bookingResult: { success: true, appointmentId: activeUpcomingAppt.id },
+        };
+      }
+
+      if (parsed.action === 'CANCEL_BOOKING') {
+        const { error: cancelErr } = await admin
+          .from('appointments')
+          .update({ status: 'CANCELLED' })
+          .eq('id', activeUpcomingAppt.id);
+
+        if (
+          cancelErr &&
+          (cancelErr.code === '23514' || cancelErr.message?.includes('appointments_status_check'))
+        ) {
+          const prevNote = String(activeUpcomingAppt.notes || '').replace(/\[DIBATALKAN\]\s*/gi, '').trim();
+          await admin
+            .from('appointments')
+            .update({
+              status: 'RESCHEDULED',
+              notes: prevNote ? `[DIBATALKAN] ${prevNote}` : '[DIBATALKAN]',
+            })
+            .eq('id', activeUpcomingAppt.id);
+        }
+
+        await admin
+          .from('wa_queue')
+          .update({ status: 'CANCELLED', last_error: 'Dibatalkan pasien via WA Bot.' })
+          .eq('appointment_id', activeUpcomingAppt.id)
+          .eq('status', 'PENDING');
+
+        const cleanReply = (parsed.reply_text ||
+          `Baik Bapak/Ibu *${activeUpcomingAppt.patient_full_name || params.senderName || ''}*, jadwal Anda pada *${formatWITADateTime(new Date(activeUpcomingAppt.slot_start))}* sudah kami batalkan dan slotnya dibuka kembali. Kapan pun Anda siap menjadwalkan ulang, silakan chat kembali ya. Semoga sehat selalu!`).replace(/https?:\/\/\S+/gi, '').trim();
+
+        return {
+          replyText: cleanReply,
+          action: 'CANCEL_BOOKING',
+          serviceRoute: apptMeta.category === 'HIPNOTERAPI' ? 'HIPNOTERAPI' : 'TOTOK_SARAF',
+          bookingResult: { success: true, appointmentId: activeUpcomingAppt.id },
+        };
+      }
+
+      if (parsed.action === 'RESCHEDULE_BOOKING' && parsed.reschedule_slot_start) {
+        const newStart = new Date(parsed.reschedule_slot_start);
+        if (!isNaN(newStart.getTime())) {
+          const dur = inferSlotDurationMinutes(newStart, apptMeta.serviceKey);
+          const newEnd = new Date(newStart.getTime() + dur * 60 * 1000);
+          const endP = getWITAParts(newEnd);
+          const newEndIso = createWITAISOString(endP.year, endP.month, endP.day, endP.hour, endP.minute, 0);
+
+          const collision = await hasActiveSlotCollision(
+            admin,
+            parsed.reschedule_slot_start,
+            newEndIso,
+            { excludeAppointmentId: activeUpcomingAppt.id }
+          );
+
+          if (!collision) {
+            const { error: reschErr } = await admin
+              .from('appointments')
+              .update({
+                slot_start: parsed.reschedule_slot_start,
+                slot_end: newEndIso,
+                status: 'CONFIRMED',
+              })
+              .eq('id', activeUpcomingAppt.id);
+
+            if (!reschErr) {
+              await admin
+                .from('wa_queue')
+                .update({ status: 'CANCELLED', last_error: 'Reschedule oleh pasien via WA Bot.' })
+                .eq('appointment_id', activeUpcomingAppt.id)
+                .eq('status', 'PENDING');
+
+              const reminders = buildPreVisitReminderInserts({
+                appointmentId: activeUpcomingAppt.id,
+                patientId: activeUpcomingAppt.patient_id,
+                fullName: activeUpcomingAppt.patient_full_name || params.senderName || 'Bapak/Ibu',
+                slotStart: parsed.reschedule_slot_start,
+                serviceCategory: apptMeta.category,
+                sessionFormat: apptMeta.format,
+                packageType: activeUpcomingAppt.package_type,
+                notes: activeUpcomingAppt.notes,
+                nowMs: Date.now(),
+                hasBookingTicket: true,
+              });
+              if (reminders.length > 0) {
+                await admin.from('wa_queue').insert(reminders);
+              }
+
+              const formattedNew = formatWITADateTime(newStart);
+              return {
+                replyText: `Baik Bapak/Ibu *${activeUpcomingAppt.patient_full_name || params.senderName || ''}*, jadwal *${apptMeta.shortLabel}* Anda sudah berhasil dipindahkan ke:\n\n*Jadwal Baru:* ${formattedNew}\n*Lokasi:* ${apptMeta.format === 'ONLINE' ? 'Online via Video Call' : 'Jl. Batua Raya 10B No. 9, Makassar'}\n\nSampai jumpa di jadwal yang baru ya!`,
+                action: 'RESCHEDULE_BOOKING',
+                serviceRoute: apptMeta.category === 'HIPNOTERAPI' ? 'HIPNOTERAPI' : 'TOTOK_SARAF',
+                bookingResult: { success: true, appointmentId: activeUpcomingAppt.id },
+              };
+            }
+          }
+        }
+
+        const relevantSummary =
+          apptMeta.category === 'HIPNOTERAPI'
+            ? slotData.hipnoSummaryText
+            : slotData.totokSummaryText;
+        return {
+          replyText: `Mohon maaf Bapak/Ibu, slot baru yang diminta tidak tersedia atau sudah terisi pasien lain. Berikut pilihan jadwal yang masih kosong:\n\n${relevantSummary}\n\nSilakan sebutkan tanggal & jam pengganti yang Anda pilih.`,
+          action: 'CONTINUE_CONVERSATION',
+          serviceRoute: apptMeta.category === 'HIPNOTERAPI' ? 'HIPNOTERAPI' : 'TOTOK_SARAF',
+        };
+      }
+    }
+
     // Handle Offline Booking action
     if (
       parsed.action === 'CREATE_BOOKING' &&
@@ -1136,7 +1322,7 @@ Berikan respon JSON terstruktur sesuai schema.`;
     }
 
     return {
-      replyText: parsed.reply_text,
+      replyText: (parsed.reply_text || '').replace(/https?:\/\/\S+/gi, '').trim(),
       action: parsed.action,
       serviceRoute: effectiveRoute,
     };

@@ -43,166 +43,308 @@ export const TOTOK_BIOMECHANICAL_MAP: Record<string, BiomechanicalRegionRule> = 
   'Leher/Bahu': {
     region: 'Leher/Bahu',
     primaryMechanism:
-      'Hipertonus upper trapezius & levator scapulae akibat postur forward-head yang menekan jalur saraf servikal C5–C7.',
+      'Otot bahu atas dan pangkal leher menegang keras karena posisi kepala sering maju atau menunduk menatap HP/layar, sehingga menekan jalur saraf leher.',
     secondaryMechanism:
-      'Ketegangan fascia suboksipital yang memicu nyeri alih ke puncak bahu dan pelipis.',
-    keyPoints: ['GB21 (Jianjing — teknik cubit lembut)', 'GB20 (Fengchi — suboksipital)', 'SI11 (Tianzong — infraspinatus)', 'LI4 (Hegu — distal pelepas ketegangan)'],
-    safeTechniques: ['Ischemic compression 15–20 detik skala 5/10', 'Myofascial release sepanjang tepi atas skapula', 'Passive neck lateral stretch lembut'],
-    forbiddenZones: ['Arteri karotis leher depan (trigonum karotikum)', 'Penekanan keras langsung pada prosesus spinosus C1–C7'],
+      'Ketegangan otot di bawah tengkorak belakang ikut menarik ke puncak bahu dan pelipis.',
+    keyPoints: [
+      'Puncak otot bahu antara leher dan sendi bahu — cubit lembut (GB21)',
+      'Dua cekungan di bawah dasar tengkorak belakang (GB20)',
+      'Tengah tulang belikat kiri/kanan (SI11)',
+      'Sela otot antara jempol dan telunjuk tangan (LI4)',
+    ],
+    safeTechniques: [
+      'Tekan-tahan lembut 15–20 detik sambil pasien buang napas (skala 5/10)',
+      'Urut pelan melonggarkan sepanjang tepi atas tulang belikat',
+      'Miringkan kepala pasien ke samping perlahan tanpa menyentak',
+    ],
+    forbiddenZones: [
+      'Leher bagian depan/samping tepat di atas denyut nadi (karotis)',
+      'Menekan keras langsung di atas tulang belakang leher',
+    ],
     correctiveExercises: [
       {
-        name: 'Chin Tuck Dinding (Koreksi Leher Maju)',
-        dosage: '10 repetisi × tahan 5 detik, 2× sehari (pagi & sore)',
-        purpose: 'Mengurangi beban tarikan pada otot suboksipital dan servikal C5–C7',
+        name: 'Tarik Dagu ke Belakang (Koreksi Leher Menunduk)',
+        dosage: '10 kali × tahan 5 detik, 2× sehari (pagi & sore)',
+        purpose: 'Mengurangi tarikan pada otot tengkuk belakang dan leher',
       },
       {
-        name: 'Scapular Wall Slide',
-        dosage: '8 repetisi pelan × 2 set',
-        purpose: 'Membuka bahu membungkuk dan merilekskan upper trapezius',
+        name: 'Geser Tangan di Dinding (Buka Bahu Membungkuk)',
+        dosage: '8 kali pelan × 2 set',
+        purpose: 'Membuka bahu yang tertarik ke depan dan melemaskan otot bahu atas',
       },
     ],
-    retestMoveMin55: 'Tes menoleh kiri-kanan & angkat bahu 180° sambil bandingkan kelonggaran rentang gerak vs menit ke-0.',
+    retestMoveMin55: 'Minta pasien menoleh ke kiri-kanan dan angkat kedua bahu tinggi-tinggi, lalu bandingkan rasa longgarnya dibanding sebelum terapi.',
   },
   'Pinggang Bawah': {
     region: 'Pinggang Bawah',
     primaryMechanism:
-      'Spasme protektif quadratus lumborum & erector spinae L4–S1 dengan potensi iritasi saraf skiatika bila disertai rasa menjalar.',
+      'Otot penyangga pinggang bawah kanan-kiri mengunci kaku untuk melindungi pinggang, sehingga ikut menekan jalur saraf yang turun ke kaki (terutama bila terasa menjalar/kesetrum).',
     secondaryMechanism:
-      'Pemendekan otot psoas dan gluteus medius akibat duduk berkepanjangan sehingga panggul terkunci.',
-    keyPoints: ['BL23 (Shenshu — paraspinal L2)', 'BL25 (Dachangshu — paraspinal L4)', 'GB30 (Huantiao — piriformis lateral)', 'BL40 (Weizhong — fosa poplitea lembut)'],
-    safeTechniques: ['Sustained myofascial release paraspinal (hindari tulang belakang tengah)', 'Ischemic compression titik piriformis skala 5–6/10', 'Decompression gentle pelvic rocking'],
-    forbiddenZones: ['Penekanan vertikal keras langsung di atas tulang belakang lumbal/diskus menonjol', 'Manuver bunyi (HVLA thrust) saat nyeri akut'],
+      'Otot lipat paha depan dan otot bokong ikut memendek akibat duduk terlalu lama sehingga pinggul terasa terkunci saat bangun.',
+    keyPoints: [
+      'Otot pinggang kanan-kiri sejajar pusar, 2 jari samping tulang belakang (BL23)',
+      'Otot pinggang bawah tepat di atas lengkung pinggul, 2 jari samping tulang belakang (BL25)',
+      'Cekungan otot bokong bagian samping luar (GB30)',
+      'Tengah lipatan belakang lutut — sentuh sangat lembut (BL40)',
+    ],
+    safeTechniques: [
+      'Urut lembut melebar di otot samping kanan-kiri tulang belakang (jangan tekan tulang tengahnya)',
+      'Tekan-tahan perlahan titik cekungan bokong samping selama 20 detik (skala 5–6/10)',
+      'Goyangkan pinggul kanan-kiri perlahan agar otot pinggang mengendur',
+    ],
+    forbiddenZones: [
+      'Menekan lurus ke bawah tepat di atas ruas tulang belakang pinggang',
+      'Membunyikan/memelintir tulang pinggang secara paksa saat nyeri masih tajam',
+    ],
     correctiveExercises: [
       {
-        name: 'Cat-Cow Napas Lambat',
-        dosage: '10 siklus lambat (4 detik tarik, 6 detik hembus), pagi bangun tidur',
-        purpose: 'Melumasi sendi faset lumbal dan meredakan kekakuan pagi hari',
+        name: 'Gerakan Kucing-Sapi di Kasur + Napas Pelan',
+        dosage: '10 kali pelan (4 detik tarik napas, 6 detik hembus), pagi saat bangun',
+        purpose: 'Melenturkan sendi pinggang dan mengurangi rasa kaku pagi hari',
       },
       {
-        name: 'Supine Piriformis / Knee-to-Chest Ringan',
-        dosage: 'Tahan 25 detik per sisi × 2 kali sebelum tidur',
-        purpose: 'Mengurai jepitan otot bokong pada jalur saraf skiatika',
+        name: 'Tarik Lutut ke Dada Sambil Terlentang',
+        dosage: 'Tahan 25 detik per kaki × 2 kali sebelum tidur',
+        purpose: 'Mengendurkan otot bokong yang sering menjepit saraf ke arah kaki',
       },
     ],
-    retestMoveMin55: 'Tes membungkuk ke depan (jarak ujung jari ke lutut/lantai) & tes bangun dari posisi duduk tanpa nyeri menyentak.',
+    retestMoveMin55: 'Minta pasien membungkuk pelan ke depan dan mencoba bangun dari duduk, lalu tanyakan apakah rasa tarik/nyerinya sudah berkurang.',
   },
   'Bokong/Paha': {
     region: 'Bokong/Paha',
     primaryMechanism:
-      'Sindrom ketegangan piriformis & gluteus medius yang mengiritasi serabut saraf iskiadikus menuju paha belakang.',
+      'Otot di bagian dalam bokong menegang keras dan mengganjal jalur saraf besar yang turun menyusuri paha belakang.',
     secondaryMechanism:
-      'Ketegangan hamstring proksimal dan kompensasi panggul asimetris saat berdiri/duduk.',
-    keyPoints: ['GB30 (Huantiao — piriformis)', 'BL36 (Chengfu — lipatan gluteal)', 'GB34 (Yanglingquan — lateral lutut)', 'BL57 (Chengshan — tengah betis)'],
-    safeTechniques: ['Myofascial release gluteus dengan tekanan bertahap 30 detik', 'Trigger point release piriformis dengan napas dalam', 'Gentle nerve gliding pasif'],
-    forbiddenZones: ['Tekanan menyentak langsung pada jalur saraf skiatika saat kesetrum/baal tajam'],
+      'Otot paha belakang ikut tertarik kaku dan panggul bekerja miring saat berdiri atau duduk.',
+    keyPoints: [
+      'Cekungan otot bokong samping luar (GB30)',
+      'Tengah garis lipatan bawah bokong (BL36)',
+      'Cekungan samping luar tepat di bawah lutut (GB34)',
+      'Cekungan tengah belakang betis (BL57)',
+    ],
+    safeTechniques: [
+      'Tekan-lepas otot bokong bertahap 30 detik mengikuti hembusan napas pasien',
+      'Urut memanjang dari lipatan bawah bokong ke paha belakang dengan pelan',
+      'Ayunkan kaki pasien secara pasif dan lembut agar saraf tidak terasa tertarik',
+    ],
+    forbiddenZones: [
+      'Menekan menyentak tepat di tengah jalur nyeri saat pasien sedang kesetrum/baal tajam',
+    ],
     correctiveExercises: [
       {
-        name: 'Figure-4 Glute Release Terlentang',
-        dosage: 'Tahan 30 detik per sisi × 2 set sore hari',
-        purpose: 'Melonggarkan piriformis yang menjepit jalur saraf ke paha',
+        name: 'Silangkan Pergelangan Kaki di Atas Lutut (Terlentang)',
+        dosage: 'Tahan 30 detik per kaki × 2 kali sore hari',
+        purpose: 'Melemaskan otot dalam bokong yang menjepit jalur saraf ke paha',
       },
       {
-        name: 'Sciatic Nerve Flossing Duduk',
-        dosage: '10 ayunan pelan tanpa memicu nyeri tajam, 1× sehari',
-        purpose: 'Membantu saraf meluncur mulus tanpa tarikan mendadak',
+        name: 'Ayun Ujung Kaki Duduk Pelan',
+        dosage: '10 ayunan pelan tanpa memancing nyeri tajam, 1× sehari',
+        purpose: 'Membantu saraf bergerak lancar di sepanjang paha tanpa tarikan mendadak',
       },
     ],
-    retestMoveMin55: 'Tes angkat kaki lurus (SLR ringan) & jongkok seperempat untuk membandingkan tarikan di bokong/paha.',
+    retestMoveMin55: 'Tes angkat kaki lurus perlahan dan jongkok seperempat sambil membandingkan berkurangnya rasa ketarik di bokong/paha.',
   },
   'Punggung Atas': {
     region: 'Punggung Atas',
     primaryMechanism:
-      'Trigger point rhomboid & trapezius tengah akibat bahu membulat saat bekerja/menyetir berjam-jam.',
+      'Otot di sela tulang belikat menegang menggumpal karena bahu sering membungkuk ke depan saat bekerja atau menyetir berjam-jam.',
     secondaryMechanism:
-      'Kekakuan segmen torakal T4–T8 yang membatasi ekspansi napas dada.',
-    keyPoints: ['BL13–BL17 (Paraspinal torakal medial skapula)', 'SI11 (Tianzong)', 'GB21 (Jianjing)'],
-    safeTechniques: ['Stripping myofascial sejajar tepi medial skapula', 'Ischemic compression 20 detik sambil pasien hembus napas panjang'],
-    forbiddenZones: ['Tekanan keras pada tulang rusuk melayang atau tulang belikat yang menonjol'],
+      'Punggung tengah ikut kaku sehingga tarikan napas dada terasa kurang plong.',
+    keyPoints: [
+      '2 jari di samping tulang punggung area belikat atas/tengah (BL13–BL17)',
+      'Tengah tulang belikat kiri/kanan (SI11)',
+      'Puncak otot bahu (GB21)',
+    ],
+    safeTechniques: [
+      'Urut memanjang sejajar tepi dalam tulang belikat',
+      'Tekan-tahan 20 detik di gumpalan otot belikat sambil pasien hembus napas panjang',
+    ],
+    forbiddenZones: [
+      'Menekan keras tepat di atas tulang rusuk atau tulang belikat yang menonjol',
+    ],
     correctiveExercises: [
       {
-        name: 'Open-Book Thoracic Rotation',
-        dosage: '8 repetisi per sisi × 2 set, 1× sehari',
-        purpose: 'Membuka segmen torakal yang kaku dan meredakan pegal belikat',
+        name: 'Buka Lengan ke Samping Sambil Berbaring Miring',
+        dosage: '8 kali per sisi × 2 set, 1× sehari',
+        purpose: 'Membuka punggung atas yang kaku dan melegakan area di antara tulang belikat',
       },
     ],
-    retestMoveMin55: 'Tes tarik napas dalam + putar bahu kanan-kiri sambil menilai rasa plong di antara tulang belikat.',
+    retestMoveMin55: 'Tes tarik napas dalam dan putar bahu kanan-kiri sambil menilai rasa plong di antara tulang belikat.',
   },
   'Lutut/Betis': {
     region: 'Lutut/Betis',
     primaryMechanism:
-      'Ketegangan tendon kuadrisep, otot gastrocnemius, dan ketidakseimbangan tarikan tempurung lutut (patellofemoral).',
+      'Otot paha depan dan otot betis menegang kaku sehingga tarikan di sekitar tempurung lutut terasa berat dan tidak seimbang.',
     secondaryMechanism:
-      'Stagnasi sirkulasi tungkai bawah akibat berdiri lama atau kelebihan beban lutut.',
-    keyPoints: ['ST36 (Zusanli — 4 jari bawah lutut lateral)', 'SP9 (Yinlingquan — medial lutut)', 'GB34 (Yanglingquan)', 'BL57 (Chengshan — betis)'],
-    safeTechniques: ['Drainase lembut arah proksimal (bawah ke atas)', 'Myofascial release betis dan paha depan tanpa menekan sendi lutut bengkak'],
-    forbiddenZones: ['Sendi lutut yang sedang bengkak/merah/hangat (dilarang ditekan langsung)', 'Lipatan belakang lutut dalam (arteri poplitea)'],
+      'Aliran darah tungkai bawah melambat akibat terlalu lama berdiri atau menumpu beban berat.',
+    keyPoints: [
+      '4 jari di bawah cekungan samping luar lutut (ST36)',
+      'Bawah lipatan sisi dalam lutut (SP9)',
+      'Cekungan samping luar lutut (GB34)',
+      'Tengah belakang betis (BL57)',
+    ],
+    safeTechniques: [
+      'Usapan lembut mengarah ke atas (dari mata kaki ke arah paha) untuk melancarkan aliran darah',
+      'Lemasakan otot betis dan paha depan tanpa menekan tempurung lutut yang nyeri',
+    ],
+    forbiddenZones: [
+      'Sendi lutut yang sedang bengkak, merah, atau hangat (jangan ditekan langsung)',
+      'Tekanan dalam di cekungan belakang lutut karena banyak pembuluh darah',
+    ],
     correctiveExercises: [
       {
-        name: 'Isometric Quad Set (Kencangkan Paha Tanpa Tekuk Lutut)',
-        dosage: '10 repetisi × tahan 6 detik, 2× sehari',
-        purpose: 'Menguatkan penyangga tempurung lutut tanpa menggesek tulang rawan',
+        name: 'Kencangkan Otot Paha Sambil Luruskan Kaki di Kasur',
+        dosage: '10 kali × tahan 6 detik, 2× sehari',
+        purpose: 'Menguatkan otot penyangga lutut tanpa membebani sendi lutut',
       },
       {
-        name: 'Calf Wall Stretch Ringan',
+        name: 'Peregangan Betis Mendorong Dinding Pelan',
         dosage: 'Tahan 25 detik per kaki × 2 set',
-        purpose: 'Mengurangi tarikan kaku betis terhadap sendi lutut dan tumit',
+        purpose: 'Mengurangi tarikan kaku betis ke lutut dan tumit',
       },
     ],
-    retestMoveMin55: 'Tes tekuk-lurus lutut & bangun dari kursi perlahan untuk mengukur berkurangnya rasa kaku/ngilu.',
+    retestMoveMin55: 'Tes tekuk-luruskan lutut dan berdiri pelan dari kursi untuk mengecek berkurangnya rasa kaku atau ngilu.',
   },
   'Kaki/Telapak': {
     region: 'Kaki/Telapak',
     primaryMechanism:
-      'Ketegangan plantar fascia dan neuropati perifer ringan / sirkulasi mikro ujung kaki yang melambat.',
+      'Jaringan telapak kaki menegang kaku dan aliran darah ujung kaki melambat (terkadang disertai saraf kaki sensitif/kebas).',
     secondaryMechanism:
-      'Ketegangan otot tibialis posterior dan betis bawah yang menarik tumit saat melangkah pertama kali di pagi hari.',
-    keyPoints: ['KI1 (Yongquan — cekungan telapak lembut)', 'LV3 (Taichong — punggung kaki)', 'SP6 (Sanyinjiao — 4 jari atas mata kaki dalam)', 'BL60 (Kunlun)'],
-    safeTechniques: ['Drainase lembut punggung & telapak kaki', 'Myofascial release lengkung telapak skala 3–4/10 (ekstra lembut bila riwayat gula darah tinggi)'],
-    forbiddenZones: ['Area luka terbuka, lecet diabetik, atau kulit kebas total (hindari tekanan keras/alat panas)'],
+      'Otot betis bawah ikut menarik tumit ke atas sehingga langkah pertama pagi hari terasa perih/tegang.',
+    keyPoints: [
+      'Cekungan tengah telapak kaki bagian depan — tekan super lembut (KI1)',
+      'Punggung kaki sela jari jempol dan telunjuk kaki (LV3)',
+      '4 jari di atas mata kaki sisi dalam (SP6)',
+      'Cekungan antara mata kaki luar dan urat tumit (BL60)',
+    ],
+    safeTechniques: [
+      'Usapan lembut di punggung & lengkung telapak kaki',
+      'Totok ringan skala 3–4/10 (ekstra lembut bila pasien punya riwayat gula darah tinggi)',
+    ],
+    forbiddenZones: [
+      'Area luka terbuka, lecet diabetes, atau bagian kulit yang sudah kebas total (hindari tekan keras atau alat panas)',
+    ],
     correctiveExercises: [
       {
-        name: 'Towel Scrunch & Ankle Pump',
-        dosage: '15 pompa pergelangan kaki + 10 tarikan handuk pagi hari sebelum turun ranjang',
-        purpose: 'Melancarkan sirkulasi mikro telapak dan menyiapkan plantar fascia',
+        name: 'Putar Pergelangan Kaki & Tarik Handuk Pakai Jari Kaki',
+        dosage: '15 putaran pergelangan + 10 tarikan handuk pagi sebelum turun ranjang',
+        purpose: 'Melancarkan aliran darah ujung kaki dan melemaskan telapak kaki',
       },
     ],
-    retestMoveMin55: 'Tes berdiri menapak penuh & berjalan 5 langkah di ruang terapi untuk menilai rasa kebas/nyeri tumit.',
+    retestMoveMin55: 'Tes menapak penuh dan berjalan 5 langkah pelan di ruangan untuk mengecek rasa kebas atau nyeri tumit.',
   },
   'Kepala/Pusing': {
     region: 'Kepala/Pusing',
     primaryMechanism:
-      'Tension-type headache servikogenik akibat spasme otot suboksipital dan ketegangan rahang/pelipis.',
+      'Pusing tegang akibat otot di dasar tengkorak belakang, rahang, dan pelipis mengunci kaku.',
     secondaryMechanism:
-      'Aktivasi saraf simpatis berlebih (kurang tidur/stres) yang menyempitkan aliran oksigenasi otot leher atas.',
-    keyPoints: ['GB20 (Fengchi — cekungan dasar tengkorak)', 'Yintang (antara alis — tekan super lembut)', 'Taiyang (pelipis — usap memutar lembut)', 'LI4 (Hegu)'],
-    safeTechniques: ['Suboccipital cradle release (tahan lembut 45 detik)', 'Drainase kranial ritmis pelan'],
-    forbiddenZones: ['Tekanan kuat di pelipis atau manipulasi leher mendadak'],
+      'Tubuh sedang terlalu lelah/tegang (kurang tidur atau pikiran penuh) sehingga aliran oksigen ke kepala terasa berat.',
+    keyPoints: [
+      'Dua cekungan dasar tengkorak belakang sejajar daun telinga (GB20)',
+      'Tengah antara kedua alis mata — tekan super lembut (Yintang)',
+      'Cekungan pelipis samping sudut mata — usap memutar pelan (Taiyang)',
+      'Sela otot jempol dan telunjuk tangan (LI4)',
+    ],
+    safeTechniques: [
+      'Menopang belakang tengkorak dengan ujung jari diam tenang selama 45 detik',
+      'Usapan ritmis pelan dari tengah dahi ke pelipis',
+    ],
+    forbiddenZones: [
+      'Menekan kuat area pelipis atau memutar leher dengan hentakan mendadak',
+    ],
     correctiveExercises: [
       {
-        name: 'Physiological Sigh (2 Tarik Hidung + 1 Hembus Panjang Mulut)',
-        dosage: '6 siklus pelan saat kepala mulai terasa berat atau sebelum tidur',
-        purpose: 'Menurunkan tonus saraf simpatis dan merilekskan ketegangan suboksipital',
+        name: 'Napas Panjang Penenang (2 Tarik Hidung + 1 Hembus Panjang Mulut)',
+        dosage: '6 kali pelan saat kepala mulai berat atau menjelang tidur',
+        purpose: 'Menurunkan ketegangan tubuh dan melemaskan otot tengkuk atas',
       },
     ],
-    retestMoveMin55: 'Tes menoleh perlahan kanan-kiri & evaluasi kejernihan kepala/mata saat duduk tegak.',
+    retestMoveMin55: 'Tes menoleh pelan ke kanan-kiri dan duduk tegak sambil menilai kejernihan kepala dan pandangan mata.',
   },
   'Ulu Hati/Dada': {
     region: 'Ulu Hati/Dada',
     primaryMechanism:
-      'Ketegangan diafragma dan refleks viserosomatik lambung-saraf vagus (GERD/dispepsia fungsional) yang menjalar ke dada & punggung tengah.',
+      'Otot penyekat napas dada-perut (diafragma) mengencang karena lambung sering naik/sensitif atau stres, sehingga menjalar terasa sesak di dada dan punggung tengah.',
     secondaryMechanism:
-      'Pola napas dada dangkal kronis yang membuat otot interkostal dan ulu hati terus tegang.',
-    keyPoints: ['PC6 (Neiguan — 3 jari atas lipatan pergelangan dalam)', 'CV12 (Zhongwan — sentuhan hangat super lembut, BUKAN tekan dalam)', 'ST36 (Zusanli)', 'BL21 (Weishu — punggung tengah)'],
-    safeTechniques: ['Diaphragmatic release super lembut searah hembusan napas', 'Totok distal PC6 & ST36 untuk meredakan mual/begah'],
-    forbiddenZones: ['Tekanan dalam di ulu hati bila baru makan (<2 jam) atau ada nyeri dada akut/sesak'],
+      'Kebiasaan bernapas pendek di dada membuat ulu hati dan otot sela iga terus terasa mengganjal.',
+    keyPoints: [
+      '3 jari di atas lipatan pergelangan tangan sisi dalam (PC6)',
+      'Pertengahan ujung tulang dada dan pusar — cukup sentuh hangat, JANGAN ditekan dalam (CV12)',
+      '4 jari di bawah cekungan samping luar lutut (ST36)',
+      '2 jari samping tulang punggung tengah sejajar ulu hati (BL20–BL21)',
+    ],
+    safeTechniques: [
+      'Usapan hangat super lembut di area dada bawah searah hembusan napas',
+      'Totok titik tangan (3 jari atas pergelangan dalam) & titik bawah lutut untuk meredakan mual dan begah',
+    ],
+    forbiddenZones: [
+      'Menekan dalam di ulu hati bila baru makan (<2 jam) atau bila ada keluhan nyeri dada tajam/sesak berat',
+    ],
     correctiveExercises: [
       {
-        name: 'Napas Diafragma 4-6 (Tangan di Perut)',
+        name: 'Napas Perut 4-6 (Tangan di Atas Perut)',
         dosage: '5 menit setelah bangun tidur & 30 menit sebelum tidur',
-        purpose: 'Mengendurkan kejang diafragma dan menenangkan refleks asam lambung via saraf vagus',
+        purpose: 'Mengendurkan kejang otot perut atas dan menenangkan refleks asam lambung',
       },
     ],
-    retestMoveMin55: 'Tes tarik napas penuh dari perut sambil menilai rasa plong di ulu hati dan punggung tengah.',
+    retestMoveMin55: 'Tes tarik napas dalam dari perut sambil menilai rasa plong di ulu hati dan punggung tengah.',
+  },
+  'Tangan/Lengan': {
+    region: 'Tangan/Lengan',
+    primaryMechanism:
+      'Otot lengan bawah kejang akibat kerja tangan berulang sehingga menekan jalur saraf menuju jari-jari tangan.',
+    secondaryMechanism:
+      'Tarikan kaku ikut merambat dari pangkal bahu dan leher bawah akibat mengetik, menggendong, atau membawa barang.',
+    keyPoints: [
+      'Ujung luar lipatan siku saat siku ditekuk 90° (LI11)',
+      '2 jari ke arah tangan dari ujung lipatan siku luar (LI10)',
+      'Sela otot antara jempol dan telunjuk tangan (LI4)',
+      '3 jari di atas lipatan pergelangan tangan sisi dalam (PC6)',
+    ],
+    safeTechniques: [
+      'Tekan-lepas lembut skala 4/10 di sepanjang otot lengan bawah',
+      'Lemasakan telapak tangan dan pangkal jempol tanpa menekan tulang pergelangan',
+    ],
+    forbiddenZones: [
+      'Menekan keras tepat di lipatan siku dalam atau di atas denyut nadi pergelangan',
+      'Titik sela jempol-telunjuk (LI4) dilarang keras bila pasien sedang hamil',
+    ],
+    correctiveExercises: [
+      {
+        name: 'Buka-Tutup Jari & Putar Pergelangan Tangan Pelan',
+        dosage: '8 ayunan lembut per tangan, 2× sehari',
+        purpose: 'Melancarkan gerak saraf lengan dan mengurangi rasa kesemutan di jari',
+      },
+    ],
+    retestMoveMin55: 'Tes kepal-buka jari dan putar pergelangan tangan sambil menilai berkurangnya rasa tebal/kebas.',
+  },
+  'Relaksasi Umum / Metabolik': {
+    region: 'Relaksasi Umum / Metabolik',
+    primaryMechanism:
+      'Sistem ketegangan tubuh menyala terlalu lama akibat kurang tidur, kelelahan, atau gula/tensi kurang stabil sehingga seluruh otot terasa kaku dan berat.',
+    secondaryMechanism:
+      'Pernapasan dada dangkal membuat otot punggung dan bahu sulit benar-benar beristirahat.',
+    keyPoints: [
+      '4 jari di bawah cekungan samping luar lutut (ST36)',
+      '3 jari di atas lipatan pergelangan tangan sisi dalam (PC6)',
+      'Dua cekungan dasar tengkorak belakang (GB20)',
+      'Tengah antara kedua alis — usap super lembut (Yintang)',
+    ],
+    safeTechniques: [
+      'Usapan santai kanan-kiri sepanjang otot punggung skala ringan 3–4/10',
+      'Totok lembut titik tangan dan bawah lutut untuk menurunkan ketegangan tubuh',
+    ],
+    forbiddenZones: [
+      'Tekanan dalam atau mendadak saat pasien tampak sangat lemas atau belum makan',
+    ],
+    correctiveExercises: [
+      {
+        name: 'Napas Panjang 4-6 & Jalan Kaki Santai 10 Menit',
+        dosage: '1× sehari sore atau menjelang malam',
+        purpose: 'Menenangkan saraf tubuh dan membantu kelancaran aliran darah harian',
+      },
+    ],
+    retestMoveMin55: 'Tes tarik napas dalam dan evaluasi rasa ringan di bahu, mata, serta ketenangan badan.',
   },
 };
 
@@ -267,11 +409,30 @@ export function buildTotokGroundedBrief(ctx: TotokKnowledgeContext): {
   matchedDrugs: DrugSafetyRule[];
   hasHardRedFlag: boolean;
   redFlagReasons: string[];
+  isPregnant: boolean;
   recommendedHerbal: { name: string; recipe: string; timing: string; safetyNote: string };
+  adaptedMealGuide: { pagi: string; siang: string; malam: string; hidrasi: string };
 } {
-  const locations = Array.isArray(ctx.subjective.locations) && ctx.subjective.locations.length > 0
-    ? ctx.subjective.locations
-    : ['Pinggang Bawah'];
+  const meds = Array.isArray(ctx.safety.regular_medications) ? ctx.safety.regular_medications : [];
+  const rawComplaint = (ctx.subjective.visit_chief_complaint || ctx.subjective.chief_complaint || '').toLowerCase();
+  const rawHistory = `${ctx.safety.medical_history_note || ''} ${ctx.safety.allergies_note || ''} ${rawComplaint}`.toLowerCase();
+  const isPregnant = /\b(hamil|kehamilan|bumil|mengandung|trisemester|trimester)\b/i.test(rawHistory);
+
+  // Infer smart region fallback instead of blindly forcing 'Pinggang Bawah'
+  let locations = Array.isArray(ctx.subjective.locations) && ctx.subjective.locations.length > 0
+    ? [...ctx.subjective.locations]
+    : [];
+
+  if (locations.length === 0) {
+    if (/kebas|tangan|jari|pergelangan|lengan/.test(rawComplaint)) locations.push('Tangan/Lengan');
+    else if (/leher|bahu|pundak/.test(rawComplaint)) locations.push('Leher/Bahu');
+    else if (/kepala|pusing|migrain|vertigo/.test(rawComplaint)) locations.push('Kepala/Pusing');
+    else if (/lambung|ulu hati|gerd|maag|dada/.test(rawComplaint) || meds.includes('Obat Lambung')) locations.push('Ulu Hati/Dada');
+    else if (/kaki|telapak|tumit/.test(rawComplaint) || meds.includes('Obat Gula/Insulin')) locations.push('Kaki/Telapak');
+    else if (/lutut|betis/.test(rawComplaint)) locations.push('Lutut/Betis');
+    else if (/pinggang|saraf kejepit|boyok|punggung bawah/.test(rawComplaint)) locations.push('Pinggang Bawah');
+    else locations.push('Relaksasi Umum / Metabolik');
+  }
 
   const matchedRegions: BiomechanicalRegionRule[] = [];
   for (const loc of locations) {
@@ -279,10 +440,9 @@ export function buildTotokGroundedBrief(ctx: TotokKnowledgeContext): {
     if (found) matchedRegions.push(found);
   }
   if (matchedRegions.length === 0) {
-    matchedRegions.push(TOTOK_BIOMECHANICAL_MAP['Pinggang Bawah']);
+    matchedRegions.push(TOTOK_BIOMECHANICAL_MAP['Relaksasi Umum / Metabolik']);
   }
 
-  const meds = Array.isArray(ctx.safety.regular_medications) ? ctx.safety.regular_medications : [];
   const matchedDrugs: DrugSafetyRule[] = meds
     .map((m) => DRUG_SAFETY_MATRIX[m])
     .filter((r): r is DrugSafetyRule => Boolean(r));
@@ -291,7 +451,7 @@ export function buildTotokGroundedBrief(ctx: TotokKnowledgeContext): {
     ? [...ctx.safety.red_flags]
     : [];
 
-  // Also check objective vital extremes as clinical safety brakes
+  // Vital extremes as clinical safety brakes
   const sys = ctx.objective.systolic_bp ?? null;
   const dia = ctx.objective.diastolic_bp ?? null;
   const gds = ctx.objective.blood_sugar_mgdl ?? null;
@@ -301,42 +461,84 @@ export function buildTotokGroundedBrief(ctx: TotokKnowledgeContext): {
   if (gds !== null && (gds < 70 || gds > 300)) {
     redFlagReasons.push(`Gula darah ekstrem (${gds} mg/dL)`);
   }
+  if (isPregnant) {
+    // Inject explicit pregnancy forbidden points across matched regions
+    matchedRegions.forEach((reg) => {
+      reg.forbiddenZones = Array.from(
+        new Set([
+          ...reg.forbiddenZones,
+          'KEHAMILAN: Dilarang keras menekan titik LI4 (sela jempol-telunjuk), SP6 (4 jari atas mata kaki dalam), GB21 (puncak bahu), dan perut/panggul dalam. Wajib posisi miring nyaman skala <= 3/10.',
+        ])
+      );
+    });
+  }
 
   const hasHardRedFlag = Boolean(ctx.safety.has_red_flag) || redFlagReasons.length > 0;
 
-  // Drug-safe Nusantara herbal recommendation with exact grams/sdm/ml
+  // Combinatorial multi-comorbidity safety flags
   const hasBloodThinner = meds.includes('Pengencer Darah');
-  const hasGerdMeds = meds.includes('Obat Lambung') || locations.includes('Ulu Hati/Dada');
-  const hasSugarMeds = meds.includes('Obat Gula/Insulin');
+  const hasGerd = meds.includes('Obat Lambung') || locations.includes('Ulu Hati/Dada') || /\b(gerd|maag|asam lambung)\b/.test(rawHistory);
+  const hasDiabetes = meds.includes('Obat Gula/Insulin') || (gds !== null && gds >= 180) || /\b(diabetes|gula)\b/.test(rawHistory);
+  const hasHypertension = meds.includes('Obat Tensi') || (sys !== null && sys >= 140) || /\b(hipertensi|darah tinggi|tensi)\b/.test(rawHistory);
+  const hasUricAcid = /\b(asam urat|gout)\b/.test(rawHistory);
 
+  // Combinatorial Nusantara herbal selector (NO coumarin/cinnamon on blood thinners, NO honey on diabetes, NO spicy ginger on GERD!)
   let recommendedHerbal = {
     name: 'Seduhan Jahe Emprit + Serai Hangat',
     recipe: '15 gram jahe emprit (2 ruas geprek) + 1 batang serai geprek, seduh dalam 250 ml air panas selama 8 menit, saring.',
     timing: '1× sehari sore hari setelah makan (jeda minimal 2 jam dari obat rutin).',
-    safetyNote: 'Membantu menghangatkan sirkulasi mikro otot dan merilekskan ketegangan fasia.',
+    safetyNote: 'Membantu menghangatkan sirkulasi mikro otot dan merilekskan ketegangan jaringan.',
   };
 
   if (hasBloodThinner) {
+    // Safe even when combined with GERD, Diabetes, Hypertension, or Pregnancy: zero coumarin/cinnamon, zero high-dose ginger/turmeric
     recommendedHerbal = {
-      name: 'Infusa Daun Pandan & Kayu Manis Ringan (Aman Pengencer Darah)',
-      recipe: '2 lembar daun pandan segar ikat simpul + 1/3 batang kecil (2 gram) kayu manis, rebus dalam 250 ml air selama 7 menit tanpa tambahan jahe/kunyit pekat.',
-      timing: '1× sehari sore atau 1 jam sebelum tidur, jeda minimal 2 jam dari obat pengencer darah.',
-      safetyNote: 'Bebas jahe/kunyit dosis tinggi agar tidak menambah risiko pengenceran darah.',
+      name: 'Infusa Daun Pandan & Serai Hangat Lembut (Aman Pengencer Darah)',
+      recipe: '2 lembar daun pandan segar ikat simpul + 1/2 batang kecil serai bagian putih geprek ringan, rebus dalam 250 ml air selama 7 menit lalu saring hangat (minum tawar).',
+      timing: '1× sehari sore setelah makan atau 1 jam sebelum tidur, wajib jeda minimal 2 jam dari obat pengencer darah.',
+      safetyNote: 'Bebas jahe, kunyit pekat, maupun rempah kaya coumarin agar tetap aman terhadap obat pengencer darah dan lambung.',
     };
-  } else if (hasGerdMeds) {
+  } else if (hasGerd && hasDiabetes) {
+    recommendedHerbal = {
+      name: 'Rebusan Kunyit Segar Tawar (Ramah Lambung & Aman Gula)',
+      recipe: '10 gram kunyit segar kupas iris tipis + 250 ml air, didihkan api kecil 10 menit lalu saring hangat. Minum tawar TANPA tambahan madu atau gula.',
+      timing: '1× sehari 30 menit setelah makan siang, jeda minimal 2 jam dari obat lambung & obat gula.',
+      safetyNote: 'Bebas jahe pedas/asam untuk lindungi lambung dan bebas pemanis/madu untuk jaga kestabilan gula darah.',
+    };
+  } else if (hasGerd) {
     recommendedHerbal = {
       name: 'Rebusan Kunyit Segar Ramah Lambung',
-      recipe: '10 gram kunyit segar kupas iris tipis + 250 ml air, didihkan api kecil 10 menit, diamkan hangat kuku lalu tambah 1 sdt (5 ml) madu murni (tanpa madu jika gula darah tinggi).',
+      recipe: '10 gram kunyit segar kupas iris tipis + 250 ml air, didihkan api kecil 10 menit, diamkan hangat kuku lalu tambah 1 sdt (5 ml) madu murni.',
       timing: '1× sehari 30 menit setelah makan pagi atau sore, jeda 2 jam dari obat lambung.',
       safetyNote: 'Bebas jahe merah pedas dan lada hitam agar tidak memicu rasa perih di ulu hati.',
     };
-  } else if (hasSugarMeds) {
+  } else if (hasDiabetes) {
     recommendedHerbal = {
       name: 'Seduhan Serai + Daun Salam Tawar',
-      recipe: '2 lembar daun salam segar + 1 batang serai geprek, rebus dalam 300 ml air hingga tersisa 250 ml, minum hangat tanpa gula/madu.',
+      recipe: '2 lembar daun salam segar + 1 batang serai geprek, rebus dalam 300 ml air hingga tersisa 250 ml, minum hangat tanpa gula atau madu.',
       timing: '1× sehari setelah makan siang, jeda minimal 2 jam dari obat gula/insulin.',
-      safetyNote: 'Tanpa pemanis tambahan dan bukan dosis penurun gula ekstrem sehingga aman dari hipoglikemia.',
+      safetyNote: 'Tanpa pemanis tambahan dan bukan dosis penurun gula ekstrem sehingga aman dari gula darah anjlok.',
     };
+  } else if (hasHypertension) {
+    recommendedHerbal = {
+      name: 'Seduhan Daun Pandan + Seledri Ringan Hangat',
+      recipe: '2 lembar daun pandan wangi + 3 tangkai kecil seledri segar, seduh dalam 250 ml air hangat-panas selama 8 menit lalu saring.',
+      timing: '1× sehari sore hari setelah makan, beri jeda minimal 2 jam dari obat tensi.',
+      safetyNote: 'Dosis ringan ramah lambung dan tidak menurunkan tekanan darah secara mendadak.',
+    };
+  }
+
+  // Condition-adaptive Makassar meal plan
+  const adaptedMealGuide = { ...MAKASSAR_REALISTIC_MEAL_GUIDE };
+  if (hasDiabetes) {
+    adaptedMealGuide.pagi = 'Porsi nasi kecil (1/2 centong) beras merah/jagung + 2 butir putih telur atau ikan bolu kukus + sayur bening daun kelor/bayam (hindari kue manis pagi & teh manis).';
+    adaptedMealGuide.siang = '1/2–3/4 centong nasi dingin/merah + ikan bakar/pallumara tanpa gula tambahan + banyak sayur tumis ringan + 2 potong tempe kukus.';
+  }
+  if (hasHypertension || hasUricAcid) {
+    adaptedMealGuide.malam = 'Porsi ringan maksimal pukul 19.30 WITA: ikan kukus atau sup ayam bening rendah garam (hindari coto, konro bersantan pekat, jeroan, emping, serta penyedap/garam berlebih).';
+  }
+  if (hasGerd) {
+    adaptedMealGuide.malam = 'Makan porsi kecil-sedang maksimal 3 jam sebelum berbaring (pukul 18.30–19.00 WITA): nasi lunak/tim + ikan pindang tidak pedas + labu siam kukus (hindari santan, sambal, jeruk asam, dan kopi).';
   }
 
   return {
@@ -344,6 +546,8 @@ export function buildTotokGroundedBrief(ctx: TotokKnowledgeContext): {
     matchedDrugs,
     hasHardRedFlag,
     redFlagReasons,
+    isPregnant,
     recommendedHerbal,
+    adaptedMealGuide,
   };
 }
