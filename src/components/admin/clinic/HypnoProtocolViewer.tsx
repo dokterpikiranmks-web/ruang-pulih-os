@@ -25,6 +25,7 @@ import {
 import type { HypnoStage1Output, HypnoStage2Output } from '@/lib/ai/v3/staged-engine';
 import type { QualityAuditReport } from '@/lib/ai/v3/quality-critic';
 import type { StoredMeta } from '@/components/admin/clinic/TotokProtocolViewer';
+import { humanizeClinicalObject } from '@/lib/ai/v3/plain-language';
 
 interface HypnoProtocolViewerProps {
   stage1: (HypnoStage1Output & { _meta?: StoredMeta }) | null;
@@ -41,23 +42,23 @@ interface HypnoProtocolViewerProps {
 }
 
 const SCRIPT_SEGMENTS = [
-  { key: '1_pretalk_safety', shortLabel: '1. Pre-Talk', title: 'Segmen 1 — Pre-Talk & Rasa Aman' },
-  { key: '2_vakog_induction', shortLabel: '2. Induksi', title: 'Segmen 2 — Induksi VAKOG' },
-  { key: '3_deepening_safe_place', shortLabel: '3. Deepening', title: 'Segmen 3 — Deepening & Ruang Aman' },
+  { key: '1_pretalk_safety', shortLabel: '1. Obrolan Awal', title: 'Segmen 1 — Obrolan Pembuka & Rasa Aman' },
+  { key: '2_vakog_induction', shortLabel: '2. Relaksasi Awal', title: 'Segmen 2 — Panduan Relaksasi Awal' },
+  { key: '3_deepening_safe_place', shortLabel: '3. Ketenangan Dalam', title: 'Segmen 3 — Memperdalam Ketenangan & Ruang Nyaman' },
   {
     key: '4_therapeutic_reframing_somatic_release',
     shortLabel: '4. Terapi & Pelepasan',
-    title: 'Segmen 4 — Terapi Inti, Reframing & Pelepasan Somatik',
+    title: 'Segmen 4 — Pengolahan Emosi, Sudut Pandang Baru & Pelepasan Tubuh',
   },
   {
     key: '5_anchor_and_post_hypnotic_cue',
-    shortLabel: '5. Anchor',
-    title: 'Segmen 5 — Penguncian Anchor & Post-Hypnotic Cue',
+    shortLabel: '5. Jangkar Tenang',
+    title: 'Segmen 5 — Penguncian Jangkar Ketenangan Harian',
   },
   {
     key: '6_emerging_alert_orientation',
-    shortLabel: '6. Terminasi',
-    title: 'Segmen 6 — Terminasi (Emerging) Segar & Terorientasi',
+    shortLabel: '6. Bangun Segar',
+    title: 'Segmen 6 — Penutupan Sesi: Bangun Segar & Sadar Penuh',
   },
 ] as const;
 
@@ -100,10 +101,18 @@ export default function HypnoProtocolViewer({
   const [copiedWa, setCopiedWa] = useState(false);
   const [showClinicalDetails, setShowClinicalDetails] = useState(false);
 
-  const hasStage1 = Boolean(stage1 && stage1.formulation_4p);
-  const hasStage2 = Boolean(stage2 && stage2.practitioner_cockpit && stage2.patient_treasure_map);
+  // Convert any previously saved encounter outputs into plain everyday Indonesian automatically
+  const displayStage1 = stage1
+    ? humanizeClinicalObject(stage1, { stripPointCodes: !showClinicalDetails })
+    : null;
+  const displayStage2 = stage2
+    ? humanizeClinicalObject(stage2, { stripPointCodes: !showClinicalDetails })
+    : null;
 
-  const audit = stage2?.quality_audit || null;
+  const hasStage1 = Boolean(displayStage1 && displayStage1.formulation_4p);
+  const hasStage2 = Boolean(displayStage2 && displayStage2.practitioner_cockpit && displayStage2.patient_treasure_map);
+
+  const audit = displayStage2?.quality_audit || null;
   const meta = stage2?._meta || stage1?._meta || null;
   const sourceLabel =
     meta?.source === 'gemini_live'
@@ -113,10 +122,10 @@ export default function HypnoProtocolViewer({
       : null;
 
   const isContraindicated =
-    stage1?.safety_verdict === 'KONTRAINDIKASI_RUJUK' ||
-    Boolean(stage2?.practitioner_cockpit?.stabilization_grounding_only);
+    displayStage1?.safety_verdict === 'KONTRAINDIKASI_RUJUK' ||
+    Boolean(displayStage2?.practitioner_cockpit?.stabilization_grounding_only);
 
-  const waText = stage2?.patient_treasure_map?.wa_summary_text || '';
+  const waText = displayStage2?.patient_treasure_map?.wa_summary_text || '';
   const cleanWaDigits = (patientWa || '').replace(/\D/g, '');
   const waUrl = cleanWaDigits
     ? `https://wa.me/${cleanWaDigits}?text=${encodeURIComponent(waText)}`
@@ -310,14 +319,14 @@ export default function HypnoProtocolViewer({
         {/* TAB 1: FORMULASI 4P & FULL CHT READING SCRIPT */}
         {subTab === 'SCRIPT' && (
           <div className="space-y-5">
-            {hasStage1 && stage1 && (
+            {hasStage1 && displayStage1 && (
               <>
                 {/* Safety Verdict Banner */}
                 <div
                   className={`rounded-xl border-2 p-4 flex items-start gap-3 text-xs ${
                     isContraindicated
                       ? 'border-red-500 bg-red-50 text-red-950'
-                      : stage1.safety_verdict === 'HATI_HATI_STABILISASI'
+                      : displayStage1.safety_verdict === 'HATI_HATI_STABILISASI'
                       ? 'border-amber-400 bg-amber-50 text-amber-950'
                       : 'border-indigo-300 bg-indigo-50 text-indigo-950'
                   }`}
@@ -331,22 +340,22 @@ export default function HypnoProtocolViewer({
                     <div className="font-black">
                       Status Kesiapan Sesi:{' '}
                       {isContraindicated
-                        ? 'TIDAK DISARANKAN TRANCE — GROUNDING SADAR SAJA'
-                        : stage1.safety_verdict === 'HATI_HATI_STABILISASI'
-                        ? 'PERLU STABILISASI LEMBUT'
+                        ? 'TUNDA SESI RELAKSASI DALAM — TENANGKAN SECARA SADAR SAJA'
+                        : displayStage1.safety_verdict === 'HATI_HATI_STABILISASI'
+                        ? 'PERLU PENENANGAN LEMBUT'
                         : 'AMAN DILANJUTKAN'}
                     </div>
-                    <p className="leading-relaxed">{stage1.session_1_breakthrough_focus}</p>
+                    <p className="leading-relaxed">{displayStage1.session_1_breakthrough_focus}</p>
                     <p className="text-[11px] opacity-85">
-                      <strong>Gaya Komunikasi Klien:</strong> {stage1.vakog_calibration}
+                      <strong>Gaya Komunikasi Klien:</strong> {displayStage1.vakog_calibration}
                     </p>
                   </div>
                 </div>
 
-                {stage1.delta_progress_analysis && (
+                {displayStage1.delta_progress_analysis && (
                   <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-3.5 text-xs text-violet-950">
                     <div className="font-extrabold mb-1">Perbandingan Progres Ketenangan Antar Sesi</div>
-                    <p className="leading-relaxed">{stage1.delta_progress_analysis}</p>
+                    <p className="leading-relaxed">{displayStage1.delta_progress_analysis}</p>
                   </div>
                 )}
 
@@ -357,7 +366,7 @@ export default function HypnoProtocolViewer({
                       1. Akar Kerentanan (Latar Belakang)
                     </div>
                     <p className="mt-1 text-gray-800 leading-relaxed">
-                      {stage1.formulation_4p.predisposing}
+                      {displayStage1.formulation_4p.predisposing}
                     </p>
                   </div>
                   <div className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-3.5">
@@ -365,7 +374,7 @@ export default function HypnoProtocolViewer({
                       2. Pemicu Awal Masalah
                     </div>
                     <p className="mt-1 text-gray-800 leading-relaxed">
-                      {stage1.formulation_4p.precipitating}
+                      {displayStage1.formulation_4p.precipitating}
                     </p>
                   </div>
                   <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5">
@@ -373,7 +382,7 @@ export default function HypnoProtocolViewer({
                       3. Kenapa Terus Berulang (Lingkaran Kebiasaan)
                     </div>
                     <p className="mt-1 text-gray-800 leading-relaxed">
-                      {stage1.formulation_4p.perpetuating_loop}
+                      {displayStage1.formulation_4p.perpetuating_loop}
                     </p>
                   </div>
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5">
@@ -381,7 +390,7 @@ export default function HypnoProtocolViewer({
                       4. Modal Kekuatan Klien
                     </div>
                     <p className="mt-1 text-gray-800 leading-relaxed">
-                      {stage1.formulation_4p.protective_assets}
+                      {displayStage1.formulation_4p.protective_assets}
                     </p>
                   </div>
                 </div>
@@ -389,7 +398,7 @@ export default function HypnoProtocolViewer({
                 <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 text-xs space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="font-extrabold text-indigo-950">
-                      Sudut Pandang Penenang Untuk Klien (Reframing)
+                      Sudut Pandang Penenang Untuk Klien
                     </div>
                     <button
                       type="button"
@@ -407,12 +416,12 @@ export default function HypnoProtocolViewer({
                     </button>
                   </div>
                   <p className="text-indigo-900 font-semibold italic">
-                    &ldquo;{stage1.reframing_angle}&rdquo;
+                    &ldquo;{displayStage1.reframing_angle}&rdquo;
                   </p>
                   {showClinicalDetails && (
                     <div className="pt-2 border-t border-gray-200 text-[11px] text-gray-700 space-y-1">
-                      <div className="font-bold text-gray-900">Kaitan Sinyal Tubuh ↔ Emosi (Psikosomatis):</div>
-                      <p>{stage1.somatic_emotion_link}</p>
+                      <div className="font-bold text-gray-900">Kaitan Sinyal Tubuh ↔ Emosi:</div>
+                      <p>{displayStage1.somatic_emotion_link}</p>
                     </div>
                   )}
                 </div>
@@ -420,35 +429,35 @@ export default function HypnoProtocolViewer({
             )}
 
             {/* Stage 2: Pre-Talk Reframing + Full CHt Reading Script OR Hard Safety Stabilization */}
-            {hasStage2 && stage2 && (
+            {hasStage2 && displayStage2 && (
               <>
                 <div className="rounded-xl border border-indigo-200 bg-white p-4 space-y-2 text-xs">
                   <div className="font-extrabold text-indigo-950">
-                    Kalimat Kunci Pre-Talk (Peluruh Kekhawatiran Klien)
+                    Kalimat Pembuka Untuk Menenangkan Klien
                   </div>
                   <ul className="list-disc pl-4 space-y-1 text-gray-700">
-                    {stage2.practitioner_cockpit.pretalk_reframing_points.map((pt, i) => (
+                    {displayStage2.practitioner_cockpit.pretalk_reframing_points.map((pt, i) => (
                       <li key={i}>{pt}</li>
                     ))}
                   </ul>
                 </div>
 
-                {stage2.practitioner_cockpit.stabilization_grounding_only ||
-                !stage2.practitioner_cockpit.full_cht_script ? (
+                {displayStage2.practitioner_cockpit.stabilization_grounding_only ||
+                !displayStage2.practitioner_cockpit.full_cht_script ? (
                   /* HARD SAFETY BRAKE VIEW: Grounding Only, ZERO Induction/Regression */
                   <div className="rounded-2xl border-2 border-red-500 bg-red-50 p-5 space-y-3 text-xs text-red-950">
                     <div className="flex items-center gap-2 font-black text-sm text-red-800">
                       <ShieldAlert className="h-5 w-5 text-red-600" />
                       <span>
-                        HARD SAFETY BRAKE — Mode Stabilisasi Sadar & Rujukan (0 Skrip Induksi)
+                        REM KEAMANAN — Mode Penenangan Sadar & Rujukan (Tanpa Panduan Tidur/Trance)
                       </span>
                     </div>
                     <p className="font-semibold">
-                      {stage2.practitioner_cockpit.stabilization_grounding_only?.safety_notice}
+                      {displayStage2.practitioner_cockpit.stabilization_grounding_only?.safety_notice}
                     </p>
                     <ol className="list-decimal pl-5 space-y-1.5 text-red-900">
                       {(
-                        stage2.practitioner_cockpit.stabilization_grounding_only
+                        displayStage2.practitioner_cockpit.stabilization_grounding_only
                           ?.conscious_grounding_steps || []
                       ).map((step, i) => (
                         <li key={i}>{step}</li>
@@ -456,7 +465,7 @@ export default function HypnoProtocolViewer({
                     </ol>
                     <div className="rounded-xl bg-white border border-red-200 p-3 text-red-900">
                       <strong>Arahan Rujukan:</strong>{' '}
-                      {stage2.practitioner_cockpit.stabilization_grounding_only?.referral_guidance}
+                      {displayStage2.practitioner_cockpit.stabilization_grounding_only?.referral_guidance}
                     </div>
                   </div>
                 ) : (
@@ -516,7 +525,7 @@ export default function HypnoProtocolViewer({
                     <div className="p-4 sm:p-5 space-y-4">
                       {SCRIPT_SEGMENTS.map((seg) => {
                         const content =
-                          stage2.practitioner_cockpit.full_cht_script?.[seg.key] || '';
+                          displayStage2.practitioner_cockpit.full_cht_script?.[seg.key] || '';
                         return (
                           <section
                             key={seg.key}
@@ -544,8 +553,8 @@ export default function HypnoProtocolViewer({
 
                 {/* Post-Session SUDS Guide */}
                 <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 text-xs text-indigo-950">
-                  <strong>Panduan Cek SUDS Pasca-Sesi:</strong>{' '}
-                  {stage2.practitioner_cockpit.post_session_suds_guide}
+                  <strong>Panduan Cek Skala Ketegangan Setelah Sesi:</strong>{' '}
+                  {displayStage2.practitioner_cockpit.post_session_suds_guide}
                 </div>
               </>
             )}
@@ -555,7 +564,7 @@ export default function HypnoProtocolViewer({
         {/* TAB 2: PETA HARTA KARUN PASIEN (21 HARI) */}
         {subTab === 'TREASURE_MAP' && (
           <div className="space-y-5">
-            {!hasStage2 || !stage2 ? (
+            {!hasStage2 || !displayStage2 ? (
               <div className="py-8 text-center text-xs text-gray-400">
                 Peta Harta Karun 21 Hari akan tampil setelah Tahap 2 selesai disusun.
               </div>
@@ -579,13 +588,13 @@ export default function HypnoProtocolViewer({
                     Surat Cermin Bebas Menyalahkan Diri — Ahmad Jawahir Zain, CHt
                   </div>
                   <p className="text-gray-800 leading-relaxed whitespace-pre-line">
-                    {stage2.patient_treasure_map.aha_mirror_letter}
+                    {displayStage2.patient_treasure_map.aha_mirror_letter}
                   </p>
                 </div>
 
                 {/* 3 Pos Pemulihan 21 Hari */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {stage2.patient_treasure_map.recovery_phases_21_days.map((pos, idx) => (
+                  {displayStage2.patient_treasure_map.recovery_phases_21_days.map((pos, idx) => (
                     <div
                       key={idx}
                       className="rounded-xl border border-indigo-200 bg-white p-4 space-y-2 text-xs shadow-2xs"
@@ -611,10 +620,10 @@ export default function HypnoProtocolViewer({
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-4 space-y-2 text-xs">
                     <div className="font-extrabold text-violet-950">
-                      Panduan Self-Hypnosis 5 Menit Sebelum Tidur (Anchor & Ruang Aman)
+                      Panduan Relaksasi Mandiri 5 Menit Sebelum Tidur (Jangkar & Ruang Aman)
                     </div>
                     <p className="text-gray-800 leading-relaxed whitespace-pre-line">
-                      {stage2.patient_treasure_map.self_hypnosis_5_min_guide}
+                      {displayStage2.patient_treasure_map.self_hypnosis_5_min_guide}
                     </p>
                   </div>
 
@@ -624,7 +633,7 @@ export default function HypnoProtocolViewer({
                       <span>Kartu Penguatan Personal Klien</span>
                     </div>
                     <div className="space-y-2">
-                      {stage2.patient_treasure_map.personal_affirmation_card.map((aff, i) => (
+                      {displayStage2.patient_treasure_map.personal_affirmation_card.map((aff, i) => (
                         <div
                           key={i}
                           className="rounded-lg bg-indigo-50/70 border border-indigo-100 px-3 py-2 font-serif italic text-indigo-950"
@@ -643,7 +652,7 @@ export default function HypnoProtocolViewer({
                     <span>Protokol Darurat 90 Detik (Saat Cemas / Overthinking Mendadak)</span>
                   </div>
                   <ol className="list-decimal pl-5 space-y-1.5 text-gray-800">
-                    {stage2.patient_treasure_map.emergency_90_sec_protocol.map((step, i) => (
+                    {displayStage2.patient_treasure_map.emergency_90_sec_protocol.map((step, i) => (
                       <li key={i} className="leading-relaxed">
                         {step}
                       </li>
@@ -666,7 +675,7 @@ export default function HypnoProtocolViewer({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {stage2.patient_treasure_map.emergency_compass.map((item, i) => (
+                        {displayStage2.patient_treasure_map.emergency_compass.map((item, i) => (
                           <tr key={i}>
                             <td className="py-2.5 px-3 font-bold text-gray-800 w-2/5">
                               {item.trigger_if}

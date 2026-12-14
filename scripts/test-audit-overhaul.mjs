@@ -25,10 +25,8 @@ import {
   runTotokStage1Reasoning,
   runTotokStage2Protocol,
 } from '../src/lib/ai/v3/staged-engine.ts';
-import {
-  buildPostSessionWaSummary,
-  mapV3EncounterToPortalData,
-} from '../src/lib/clinic/portal-v3.ts';
+import { buildPostSessionWaSummary, mapV3EncounterToPortalData } from '../src/lib/clinic/portal-v3.ts';
+import { humanizeClinicalObject } from '../src/lib/ai/v3/plain-language.ts';
 
 const root = process.cwd();
 
@@ -295,6 +293,81 @@ console.log('======================================================\n');
     );
   }
   console.log('  ✔ PASS: Zero intimidating Latin/clinical jargon across Stage 1, Stage 2 & Hypno Brief');
+}
+
+// 7. Display-Time Legacy DB Translator Verification (Exact historical screenshot jargon)
+{
+  const legacySavedProtocol = {
+    practitioner_cockpit: {
+      execution_timeline_0_60_min: [
+        {
+          minute_range: 'Menit 0–10',
+          phase_title: 'Pemanasan Fasia & Penurunan Alarm Simpatis',
+          points_who_travell: ['BL23 (Shenshu — paraspinal L2)', 'BL25 (Dachangshu — paraspinal L4)'],
+          technique:
+            'Usapan myofascial lembut searah serat otot sambil memandu 5 siklus napas lambat (4 detik tarik, 6 detik hembus).',
+          safe_pressure_scale: 'Skala 3/10 (Pemanasan nyaman)',
+          forbidden_zones:
+            'Penekanan vertikal keras langsung di atas tulang belakang lumbal/diskus menonjol; Manuver bunyi (HVLA thrust) saat nyeri akut',
+        },
+        {
+          minute_range: 'Menit 10–35',
+          phase_title: 'Pelepasan Inti Jalur Pinggang Bawah (Keduanya)',
+          points_who_travell: ['GB30 (Huantiao — piriformis lateral)', 'BL40 (Weizhong — fosa poplitea lembut)'],
+          technique:
+            'Sustained myofascial release paraspinal (hindari tulang belakang tengah) + Ischemic compression titik piriformis skala 5–6/10 + Decompression gentle pelvic rocking. Sesuaikan pada temuan palpasi (spasme otot lokal).',
+          safe_pressure_scale: 'Skala 5–6/10',
+          forbidden_zones: 'Penekanan vertikal keras langsung di atas lumbal/diskus menonjol',
+        },
+        {
+          minute_range: 'Menit 35–52',
+          phase_title: 'Integrasi Segmen Penyangga & Drainase Lembut',
+          points_who_travell: ['BL36 (Chengfu — lipatan gluteal)'],
+          technique:
+            'Drainase lembut dan peregangan pasif ringan untuk mengunci kelonggaran otot dan melancarkan aliran balik.',
+          safe_pressure_scale: 'Skala 3–4/10',
+          forbidden_zones: 'Hindari sentakan cepat',
+        },
+      ],
+    },
+  };
+
+  const humanized = humanizeClinicalObject(legacySavedProtocol, { stripPointCodes: true });
+  const humanizedLower = JSON.stringify(humanized).toLowerCase();
+
+  const legacyForbidden = [
+    'fasia',
+    'simpatis',
+    'shenshu',
+    'paraspinal',
+    'dachangshu',
+    'myofascial',
+    'lumbal',
+    'diskus menonjol',
+    'hvla thrust',
+    'huantiao',
+    'piriformis',
+    'weizhong',
+    'fosa poplitea',
+    'ischemic compression',
+    'decompression gentle pelvic rocking',
+    'palpasi',
+    'spasme otot lokal',
+    'chengfu',
+    'gluteal',
+    'drainase',
+    'aliran balik',
+    'bl23',
+    'gb30',
+  ];
+  for (const term of legacyForbidden) {
+    assert.equal(
+      humanizedLower.includes(term),
+      false,
+      `Legacy saved Supabase row MUST NOT still contain jargon after display translation: "${term}"`
+    );
+  }
+  console.log('  ✔ PASS: Legacy Supabase protocol rows cleanly translated at display-time');
 }
 
 console.log('\n✅ AUDIT OVERHAUL TEST GATE PASSED 100%!\n');

@@ -1,9 +1,10 @@
 import type { ClinicDomain } from '@/types/database';
 import { formatWITADateTime } from '@/lib/utils/timezone';
+import { humanizeMedicalJargonId } from '@/lib/ai/v3/plain-language';
 
 function sanitizePatientFacingText(text: unknown): string {
   if (typeof text !== 'string') return '';
-  return text
+  return humanizeMedicalJargonId(text, { stripPointCodes: true })
     .replace(/https?:\/\/\S+/gi, '')
     .replace(/\b(dokter|kedokteran|diagnosa|mendiagnosa)\b/gi, (m) =>
       m.toLowerCase().startsWith('dok') ? 'praktisi' : 'pemetaan keluhan'

@@ -9,6 +9,7 @@
  */
 
 import type { ClinicDomain } from '@/types/database';
+import { humanizeMedicalJargonId } from '@/lib/ai/v3/plain-language';
 
 export interface QualityAuditReport {
   passed: boolean;
@@ -80,6 +81,10 @@ export function sanitizeClinicalObject<T>(
       text = text.replace(URL_REGEX, '').replace(/\s{2,}/g, ' ').trim();
     }
     URL_REGEX.lastIndex = 0;
+
+    // Permanently humanize heavy Latin/clinical/TCM jargon before persisting to Supabase
+    // while keeping standard (CODE) tags so SVG body-point highlighter stays synchronized.
+    text = humanizeMedicalJargonId(text, { stripPointCodes: false });
 
     return text as unknown as T;
   }

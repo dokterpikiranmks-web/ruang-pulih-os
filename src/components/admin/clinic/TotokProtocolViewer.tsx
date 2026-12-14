@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { TotokStage1Output, TotokStage2Output } from '@/lib/ai/v3/staged-engine';
 import type { QualityAuditReport } from '@/lib/ai/v3/quality-critic';
+import { humanizeClinicalObject } from '@/lib/ai/v3/plain-language';
 import BodyPointMapSvg from '@/components/admin/clinic/BodyPointMapSvg';
 
 export interface StoredMeta {
@@ -65,10 +66,21 @@ export default function TotokProtocolViewer({
   const [copiedWa, setCopiedWa] = useState(false);
   const [showClinicalDetails, setShowClinicalDetails] = useState(false);
 
-  const hasStage1 = Boolean(stage1 && stage1.primary_hypothesis);
-  const hasStage2 = Boolean(stage2 && stage2.practitioner_cockpit && stage2.patient_treasure_map);
+  // Automatically convert any older saved encounter records into plain Indonesian on display
+  const rawTimelinePoints = (stage2?.practitioner_cockpit?.execution_timeline_0_60_min || []).flatMap(
+    (p) => p.points_who_travell || []
+  );
+  const displayStage1 = stage1
+    ? humanizeClinicalObject(stage1, { stripPointCodes: !showClinicalDetails })
+    : null;
+  const displayStage2 = stage2
+    ? humanizeClinicalObject(stage2, { stripPointCodes: !showClinicalDetails })
+    : null;
 
-  const audit = stage2?.quality_audit || null;
+  const hasStage1 = Boolean(displayStage1 && displayStage1.primary_hypothesis);
+  const hasStage2 = Boolean(displayStage2 && displayStage2.practitioner_cockpit && displayStage2.patient_treasure_map);
+
+  const audit = displayStage2?.quality_audit || null;
   const meta = stage2?._meta || stage1?._meta || null;
   const sourceLabel =
     meta?.source === 'gemini_live'
@@ -77,17 +89,15 @@ export default function TotokProtocolViewer({
       ? 'Mesin Lokal Terkalibrasi'
       : null;
 
-  const isRedFlag = stage1?.safety_verdict === 'RUJUK_MEDIS';
+  const isRedFlag = displayStage1?.safety_verdict === 'RUJUK_MEDIS';
   const verdictLabelId =
-    stage1?.safety_verdict === 'RUJUK_MEDIS'
+    displayStage1?.safety_verdict === 'RUJUK_MEDIS'
       ? 'TUNDA TERAPI FISIK & RUJUK KE RS / PUSKESMAS'
-      : stage1?.safety_verdict === 'HATI_HATI'
+      : displayStage1?.safety_verdict === 'HATI_HATI'
       ? 'PERLU HATI-HATI (TEKANAN RINGAN)'
       : 'AMAN DIKERJAKAN';
-  const allTimelinePoints = (stage2?.practitioner_cockpit?.execution_timeline_0_60_min || []).flatMap(
-    (p) => p.points_who_travell || []
-  );
-  const waText = stage2?.patient_treasure_map?.wa_summary_text || '';
+  const allTimelinePoints = rawTimelinePoints;
+  const waText = displayStage2?.patient_treasure_map?.wa_summary_text || '';
   const cleanWaDigits = (patientWa || '').replace(/\D/g, '');
   const waUrl = cleanWaDigits
     ? `https://wa.me/${cleanWaDigits}?text=${encodeURIComponent(waText)}`
@@ -277,14 +287,14 @@ export default function TotokProtocolViewer({
         {/* TAB 1: KOKPIT PRAKTISI (2-LAYER PLAIN-LANGUAGE FIRST) */}
         {subTab === 'COCKPIT' && (
           <div className="space-y-5">
-            {hasStage1 && stage1 && (
+            {hasStage1 && displayStage1 && (
               <>
                 {/* Layer 1: Safety Verdict Banner in Plain Indonesian */}
                 <div
                   className={`rounded-xl border-2 p-4 flex items-start gap-3 text-xs ${
                     isRedFlag
                       ? 'border-red-500 bg-red-50 text-red-950'
-                      : stage1.safety_verdict === 'HATI_HATI'
+                      : displayStage1.safety_verdict === 'HATI_HATI'
                       ? 'border-amber-400 bg-amber-50 text-amber-950'
                       : 'border-emerald-300 bg-emerald-50 text-emerald-950'
                   }`}
@@ -298,20 +308,20 @@ export default function TotokProtocolViewer({
                     <div className="flex flex-wrap items-center gap-2 font-black">
                       <span>Status Sesi: {verdictLabelId}</span>
                       <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold border border-current/20">
-                        {stage1.complexity_tier === 'KRONIS_KOMPLEKS'
+                        {displayStage1.complexity_tier === 'KRONIS_KOMPLEKS'
                           ? 'Keluhan Menahun / Butuh Bertahap'
                           : 'Keluhan Ringan–Sedang'}
                       </span>
                     </div>
-                    <p className="leading-relaxed">{stage1.intervention_strategy}</p>
+                    <p className="leading-relaxed">{displayStage1.intervention_strategy}</p>
                   </div>
                 </div>
 
                 {/* Delta Progress Analysis (Visit >= 2) */}
-                {stage1.delta_progress_analysis && (
+                {displayStage1.delta_progress_analysis && (
                   <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-3.5 text-xs text-teal-950">
                     <div className="font-extrabold mb-1">Perbandingan Kemajuan Dari Sesi Lalu</div>
-                    <p className="leading-relaxed">{stage1.delta_progress_analysis}</p>
+                    <p className="leading-relaxed">{displayStage1.delta_progress_analysis}</p>
                   </div>
                 )}
 
@@ -323,7 +333,7 @@ export default function TotokProtocolViewer({
                     </div>
                     <div className="rounded-lg bg-white border border-emerald-100 p-3">
                       <p className="text-gray-800 leading-relaxed">
-                        {stage1.primary_hypothesis}
+                        {displayStage1.primary_hypothesis}
                       </p>
                     </div>
 
@@ -340,15 +350,15 @@ export default function TotokProtocolViewer({
                       />
                       <span>
                         {showClinicalDetails
-                          ? 'Sembunyikan Detail Istilah Klinis'
-                          : 'Lihat Detail Istilah Klinis & Faktor Penyerta'}
+                          ? 'Sembunyikan Kode Titik & Detail Teknis'
+                          : 'Lihat Kode Titik (WHO) & Faktor Penyerta'}
                       </span>
                     </button>
 
                     {showClinicalDetails && (
                       <div className="rounded-lg bg-white border border-gray-200 p-3 space-y-1.5 text-[11px] text-gray-700">
                         <div className="font-extrabold text-gray-900">Faktor Penyerta / Sekunder:</div>
-                        <p className="leading-relaxed">{stage1.secondary_hypothesis}</p>
+                        <p className="leading-relaxed">{displayStage1.secondary_hypothesis}</p>
                         {audit && (
                           <p className="text-[10px] text-emerald-800 pt-1 border-t border-gray-100">
                             Audit Personalisasi AI: <strong>{audit.score_0_to_100}/100</strong> •{' '}
@@ -365,7 +375,7 @@ export default function TotokProtocolViewer({
                       Alur Terjadinya Keluhan (Langkah demi Langkah)
                     </div>
                     <div className="space-y-1.5">
-                      {stage1.causal_chain.map((link, idx) => (
+                      {displayStage1.causal_chain.map((link, idx) => (
                         <div key={idx} className="space-y-1">
                           <div className="flex items-start gap-2 rounded-lg bg-white border border-emerald-100 px-3 py-2">
                             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-[10px] font-black text-white">
@@ -373,7 +383,7 @@ export default function TotokProtocolViewer({
                             </span>
                             <span className="text-gray-800 leading-snug">{link}</span>
                           </div>
-                          {idx < stage1.causal_chain.length - 1 && (
+                          {idx < displayStage1.causal_chain.length - 1 && (
                             <div className="flex justify-center">
                               <ArrowDown className="h-3.5 w-3.5 text-emerald-500" />
                             </div>
@@ -390,7 +400,7 @@ export default function TotokProtocolViewer({
                     Batas Aman Tekanan Tangan & Obat Rutin Pasien
                   </h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {stage1.drug_safety_matrix.map((row, idx) => (
+                    {displayStage1.drug_safety_matrix.map((row, idx) => (
                       <div
                         key={idx}
                         className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 text-xs space-y-1"
@@ -409,9 +419,12 @@ export default function TotokProtocolViewer({
             )}
 
             {/* Stage 2 Cockpit: Interactive Body Point Map + Timeline 0-60 min & Retest Min 55 */}
-            {hasStage2 && stage2 && (
+            {hasStage2 && displayStage2 && (
               <>
-                <BodyPointMapSvg activePointStrings={allTimelinePoints} />
+                <BodyPointMapSvg
+                  activePointStrings={allTimelinePoints}
+                  showCodes={showClinicalDetails}
+                />
 
                 <div className="space-y-2.5">
                   <h4 className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
@@ -419,7 +432,7 @@ export default function TotokProtocolViewer({
                     <span>Langkah Praktis Terapi di Meja (Menit 0–60)</span>
                   </h4>
                   <div className="space-y-2.5">
-                    {stage2.practitioner_cockpit.execution_timeline_0_60_min.map((phase, idx) => (
+                    {displayStage2.practitioner_cockpit.execution_timeline_0_60_min.map((phase, idx) => (
                       <div
                         key={idx}
                         className="rounded-xl border border-emerald-200 bg-white p-4 space-y-2 text-xs shadow-2xs"
@@ -439,19 +452,14 @@ export default function TotokProtocolViewer({
                         </div>
 
                         <div className="flex flex-wrap gap-1.5">
-                          {phase.points_who_travell.map((pt, pIdx) => {
-                            const plainPt = showClinicalDetails
-                              ? pt
-                              : pt.replace(/\s*\([^)]*\)/g, '').trim() || pt;
-                            return (
-                              <span
-                                key={pIdx}
-                                className="rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-900"
-                              >
-                                {plainPt}
-                              </span>
-                            );
-                          })}
+                          {phase.points_who_travell.map((pt, pIdx) => (
+                            <span
+                              key={pIdx}
+                              className="rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-900"
+                            >
+                              {pt}
+                            </span>
+                          ))}
                         </div>
 
                         <p className="text-gray-700 leading-relaxed">{phase.technique}</p>
@@ -471,15 +479,15 @@ export default function TotokProtocolViewer({
                     <span>Tes Pembuktian Instan — Menit ke-55</span>
                   </div>
                   <p className="text-emerald-900 leading-relaxed">
-                    {stage2.practitioner_cockpit.instant_proof_retest_min_55}
+                    {displayStage2.practitioner_cockpit.instant_proof_retest_min_55}
                   </p>
                 </div>
 
                 {/* Clinical Red Lines */}
                 <div className="rounded-xl border border-red-200 bg-red-50/50 p-4 space-y-1.5 text-xs">
-                  <div className="font-extrabold text-red-900">Garis Merah Klinis Sesi Ini</div>
+                  <div className="font-extrabold text-red-900">Hal yang Dilarang Ditekan / Dilakukan</div>
                   <ul className="list-disc pl-4 space-y-1 text-red-900">
-                    {stage2.practitioner_cockpit.clinical_red_lines.map((line, i) => (
+                    {displayStage2.practitioner_cockpit.clinical_red_lines.map((line, i) => (
                       <li key={i}>{line}</li>
                     ))}
                   </ul>
@@ -492,7 +500,7 @@ export default function TotokProtocolViewer({
         {/* TAB 2: PETA HARTA KARUN PASIEN (21 HARI) */}
         {subTab === 'TREASURE_MAP' && (
           <div className="space-y-5">
-            {!hasStage2 || !stage2 ? (
+            {!hasStage2 || !displayStage2 ? (
               <div className="py-8 text-center text-xs text-gray-400">
                 Peta Harta Karun 21 Hari akan tampil setelah Tahap 2 selesai disusun.
               </div>
@@ -517,7 +525,7 @@ export default function TotokProtocolViewer({
                     Surat Cermin Aha! Moment — Ahmad Jawahir Zain, CHt
                   </div>
                   <p className="text-gray-800 leading-relaxed whitespace-pre-line">
-                    {stage2.patient_treasure_map.aha_mirror_letter}
+                    {displayStage2.patient_treasure_map.aha_mirror_letter}
                   </p>
                 </div>
 
@@ -527,7 +535,7 @@ export default function TotokProtocolViewer({
                     Peta 3 Pos Pemulihan 21 Hari
                   </h4>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    {stage2.patient_treasure_map.recovery_phases_21_days.map((pos, idx) => (
+                    {displayStage2.patient_treasure_map.recovery_phases_21_days.map((pos, idx) => (
                       <div
                         key={idx}
                         className="rounded-xl border border-emerald-200 bg-white p-4 space-y-2 text-xs shadow-2xs"
@@ -557,7 +565,7 @@ export default function TotokProtocolViewer({
                       3 Gerakan Korektif Presisi Harian
                     </div>
                     <div className="space-y-2">
-                      {stage2.patient_treasure_map.daily_precision_rituals.corrective_movements.map(
+                      {displayStage2.patient_treasure_map.daily_precision_rituals.corrective_movements.map(
                         (mv, i) => (
                           <div
                             key={i}
@@ -581,19 +589,19 @@ export default function TotokProtocolViewer({
                         <Leaf className="h-4 w-4 text-teal-700" />
                         <span>
                           Herbal Nusantara:{' '}
-                          {stage2.patient_treasure_map.daily_precision_rituals.herbal_nusantara.name}
+                          {displayStage2.patient_treasure_map.daily_precision_rituals.herbal_nusantara.name}
                         </span>
                       </div>
                       <p className="text-gray-800">
                         <strong>Takaran:</strong>{' '}
-                        {stage2.patient_treasure_map.daily_precision_rituals.herbal_nusantara.exact_recipe}
+                        {displayStage2.patient_treasure_map.daily_precision_rituals.herbal_nusantara.exact_recipe}
                       </p>
                       <p className="text-[11px] text-teal-900">
                         <strong>Waktu & Jeda Obat:</strong>{' '}
-                        {stage2.patient_treasure_map.daily_precision_rituals.herbal_nusantara.timing_and_drug_gap}
+                        {displayStage2.patient_treasure_map.daily_precision_rituals.herbal_nusantara.timing_and_drug_gap}
                       </p>
                       <p className="text-[11px] text-gray-600 italic">
-                        {stage2.patient_treasure_map.daily_precision_rituals.herbal_nusantara.safety_note}
+                        {displayStage2.patient_treasure_map.daily_precision_rituals.herbal_nusantara.safety_note}
                       </p>
                     </div>
 
@@ -605,19 +613,19 @@ export default function TotokProtocolViewer({
                       </div>
                       <p className="text-[11px] text-gray-700">
                         <strong>Pagi:</strong>{' '}
-                        {stage2.patient_treasure_map.daily_precision_rituals.makassar_meal_plan.pagi}
+                        {displayStage2.patient_treasure_map.daily_precision_rituals.makassar_meal_plan.pagi}
                       </p>
                       <p className="text-[11px] text-gray-700">
                         <strong>Siang:</strong>{' '}
-                        {stage2.patient_treasure_map.daily_precision_rituals.makassar_meal_plan.siang}
+                        {displayStage2.patient_treasure_map.daily_precision_rituals.makassar_meal_plan.siang}
                       </p>
                       <p className="text-[11px] text-gray-700">
                         <strong>Malam:</strong>{' '}
-                        {stage2.patient_treasure_map.daily_precision_rituals.makassar_meal_plan.malam}
+                        {displayStage2.patient_treasure_map.daily_precision_rituals.makassar_meal_plan.malam}
                       </p>
                       <p className="text-[11px] text-teal-900">
                         <strong>Hidrasi:</strong>{' '}
-                        {stage2.patient_treasure_map.daily_precision_rituals.makassar_meal_plan.hidrasi}
+                        {displayStage2.patient_treasure_map.daily_precision_rituals.makassar_meal_plan.hidrasi}
                       </p>
                     </div>
                   </div>
@@ -638,7 +646,7 @@ export default function TotokProtocolViewer({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {stage2.patient_treasure_map.emergency_compass.map((item, i) => (
+                        {displayStage2.patient_treasure_map.emergency_compass.map((item, i) => (
                           <tr key={i}>
                             <td className="py-2.5 px-3 font-bold text-gray-800 w-2/5">
                               {item.trigger_if}

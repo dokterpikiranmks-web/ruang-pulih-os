@@ -204,7 +204,7 @@ export const BODY_POINT_CATALOG: BodyPointDefinition[] = [
     view: 'BACK',
     x: 61,
     y: 288,
-    fingerLandmark: 'Cekungan di antara mata kaki sisi luar dan urat tumit (tendon Achilles).',
+    fingerLandmark: 'Cekungan di antara mata kaki sisi luar dan urat belakang tumit.',
   },
   {
     code: 'LV3',
@@ -226,9 +226,18 @@ export const BODY_POINT_CATALOG: BodyPointDefinition[] = [
 
 interface BodyPointMapSvgProps {
   activePointStrings: string[];
+  showCodes?: boolean;
 }
 
-export default function BodyPointMapSvg({ activePointStrings }: BodyPointMapSvgProps) {
+function formatPointLabel(titleId: string, showCodes: boolean): string {
+  if (showCodes) return titleId;
+  return titleId.replace(/\s*\([^)]*\)\s*$/, '').trim() || titleId;
+}
+
+export default function BodyPointMapSvg({
+  activePointStrings,
+  showCodes = false,
+}: BodyPointMapSvgProps) {
   const matchedPoints = useMemo(() => {
     const joined = activePointStrings.join(' | ').toUpperCase();
     return BODY_POINT_CATALOG.filter((pt) => {
@@ -293,6 +302,7 @@ export default function BodyPointMapSvg({ activePointStrings }: BodyPointMapSvgP
         {/* Highlighted Therapeutic Points */}
         {pts.map((pt) => {
           const isSelected = activeDetail?.code === pt.code;
+          const displayIdx = displayPoints.findIndex((dp) => dp.code === pt.code) + 1;
           return (
             <g
               key={pt.code}
@@ -309,20 +319,33 @@ export default function BodyPointMapSvg({ activePointStrings }: BodyPointMapSvgP
               <circle
                 cx={pt.x}
                 cy={pt.y}
-                r={isSelected ? 6 : 4.8}
+                r={isSelected ? 6.5 : 5.5}
                 fill={pt.pregnancyRestricted ? '#d97706' : '#059669'}
                 stroke="#ffffff"
-                strokeWidth="1.5"
+                strokeWidth="1.4"
               />
-              <text
-                x={pt.x + 8}
-                y={pt.y + 3}
-                fontSize="8.5"
-                fontWeight="bold"
-                fill="#064e3b"
-              >
-                {pt.code}
-              </text>
+              {showCodes ? (
+                <text
+                  x={pt.x + 8}
+                  y={pt.y + 3}
+                  fontSize="8.5"
+                  fontWeight="bold"
+                  fill="#064e3b"
+                >
+                  {pt.code}
+                </text>
+              ) : (
+                <text
+                  x={pt.x}
+                  y={pt.y + 2.8}
+                  textAnchor="middle"
+                  fontSize="7.2"
+                  fontWeight="bold"
+                  fill="#ffffff"
+                >
+                  {displayIdx}
+                </text>
+              )}
             </g>
           );
         })}
@@ -353,8 +376,9 @@ export default function BodyPointMapSvg({ activePointStrings }: BodyPointMapSvgP
         <div className="md:col-span-6 flex flex-col justify-between gap-2.5">
           {/* Point Chips Selector */}
           <div className="flex flex-wrap gap-1.5">
-            {displayPoints.map((pt) => {
+            {displayPoints.map((pt, idx) => {
               const isSelected = activeDetail?.code === pt.code;
+              const label = formatPointLabel(pt.titleId, showCodes);
               return (
                 <button
                   key={pt.code}
@@ -366,7 +390,7 @@ export default function BodyPointMapSvg({ activePointStrings }: BodyPointMapSvgP
                       : 'border-emerald-200 bg-white text-emerald-950 hover:bg-emerald-50'
                   }`}
                 >
-                  {pt.titleId}
+                  {showCodes ? label : `${idx + 1}. ${label}`}
                 </button>
               );
             })}
@@ -376,7 +400,9 @@ export default function BodyPointMapSvg({ activePointStrings }: BodyPointMapSvgP
           {activeDetail && (
             <div className="flex-1 rounded-xl border border-emerald-200 bg-white p-3.5 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-extrabold text-emerald-950">{activeDetail.titleId}</span>
+                <span className="font-extrabold text-emerald-950">
+                  {formatPointLabel(activeDetail.titleId, showCodes)}
+                </span>
                 <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-black text-emerald-900">
                   {activeDetail.view === 'FRONT' ? 'Sisi Depan' : 'Sisi Belakang'}
                 </span>
