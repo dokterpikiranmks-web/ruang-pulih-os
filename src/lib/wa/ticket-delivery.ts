@@ -45,6 +45,7 @@ export interface DeliverBookingTicketParams {
   packageType?: string | null;
   notes?: string | null;
   sessionFormat?: SessionFormat;
+  customPriceIdr?: number | null;
   isPackageSession?: boolean;
   packageNote?: string | null;
   visitNumber?: number | null;
@@ -68,6 +69,7 @@ export async function deliverBookingTicketWithFallback(
     packageType: params.packageType,
     notes: params.notes,
     sessionFormat: params.sessionFormat,
+    customPriceIdr: params.customPriceIdr,
     isPackageSession: params.isPackageSession,
     packageNote: params.packageNote,
     visitNumber: params.visitNumber,

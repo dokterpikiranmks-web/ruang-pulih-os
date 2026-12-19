@@ -105,6 +105,7 @@ export function buildBookingTicketMessage(params: {
   packageType?: string | null;
   notes?: string | null;
   sessionFormat?: SessionFormat;
+  customPriceIdr?: number | null;
   isPackageSession?: boolean;
   packageNote?: string | null;
   visitNumber?: number | null;
@@ -121,6 +122,16 @@ export function buildBookingTicketMessage(params: {
         notes: params.notes,
         slot_start: params.slotStart,
       });
+
+  const format = params.sessionFormat || meta.format;
+  const effectivePriceIdr =
+    format === 'HOMECARE' && typeof params.customPriceIdr === 'number' && Number.isFinite(params.customPriceIdr)
+      ? Math.round(params.customPriceIdr)
+      : meta.priceIdr;
+  const resolvedLabel =
+    format === 'HOMECARE' && !meta.label.includes('[Homecare]')
+      ? `${meta.label} [Homecare]`
+      : meta.label;
 
   const parsedSessionMeta = parseSessionPackageTag(params.notes);
   const isPackageSession =
@@ -153,10 +164,8 @@ export function buildBookingTicketMessage(params: {
         ? `${resolvedPackageNote} — Tanpa Biaya Tambahan`
         : `${resolvedPackageNote} — Sudah Lunas, Tanpa Biaya Tambahan`
       : 'Termasuk Paket 3 Sesi — Sudah Lunas, Tanpa Biaya Tambahan'
-    : `Rp ${meta.priceIdr.toLocaleString('id-ID')}`;
-  const serviceSummaryLine = isPackageSession
-    ? `${meta.label} (${priceText})`
-    : `${meta.label} (${priceText})`;
+    : `Rp ${effectivePriceIdr.toLocaleString('id-ID')}`;
+  const serviceSummaryLine = `${resolvedLabel} (${priceText})`;
   const visitLineGateway =
     resolvedVisitNumber && resolvedVisitNumber >= 2
       ? `\n*Kunjungan:* Sesi ke-${resolvedVisitNumber} (Lanjutan)`
@@ -165,27 +174,41 @@ export function buildBookingTicketMessage(params: {
     resolvedVisitNumber && resolvedVisitNumber >= 2
       ? `\n🔁 *Kunjungan:* Sesi ke-${resolvedVisitNumber} (Lanjutan)`
       : '';
-  const format = params.sessionFormat || meta.format;
   const durationMinutes = inferSlotDurationMinutes(
     params.slotStart,
     params.serviceKey || ('key' in meta ? meta.key : meta.serviceKey)
   );
 
   const noMobileFormNote =
-    'Catatan: Tidak perlu isi formulir dari HP — pemeriksaan & pendataan keluhan dilakukan langsung saat Anda tiba di klinik.';
+    format === 'HOMECARE'
+      ? 'Catatan: Tidak perlu isi formulir dari HP — pemeriksaan & pendataan keluhan dilakukan langsung saat terapis tiba di lokasi Anda.'
+      : 'Catatan: Tidak perlu isi formulir dari HP — pemeriksaan & pendataan keluhan dilakukan langsung saat Anda tiba di klinik.';
 
   if (meta.category === 'HIPNOTERAPI') {
+    const gatewayFormatLine =
+      format === 'ONLINE'
+        ? 'Online via Video Call'
+        : format === 'HOMECARE'
+        ? 'Homecare (Kunjungan ke Rumah Pasien)'
+        : 'Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)';
+    const manualFormatLine =
+      format === 'ONLINE'
+        ? 'Online via Video Call'
+        : format === 'HOMECARE'
+        ? 'Homecare (Kunjungan ke Rumah Pasien)'
+        : `Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (${gmapsUrl})`;
+
     const gatewayMessage = `Halo *${params.fullName}*, jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
 *Jadwal Sesi:* ${formattedDateTime}${visitLineGateway}
 *Estimasi Durasi:* ${durationMinutes} menit
-*Format:* ${format === 'ONLINE' ? 'Online via Video Call' : 'Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)'}
+*Format:* ${gatewayFormatLine}
 *Pilihan Layanan:* ${serviceSummaryLine}
 
 *Catatan Sebelum Sesi:*
 - Hipnoterapi Klinis dilakukan dalam kondisi *100% sadar penuh, nyaman, dan terkendali*.
 - Hindari konsumsi kafein berlebih 2 jam sebelum sesi.
-${format === 'ONLINE' ? '- Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : '- Mohon hadir 10 menit lebih awal.'}
+${format === 'ONLINE' ? '- Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : format === 'HOMECARE' ? '- Mohon siapkan ruangan tenang dan privat di rumah Anda.' : '- Mohon hadir 10 menit lebih awal.'}
 
 ${format === 'ONLINE' ? 'Catatan: Tidak perlu isi formulir dari HP — asesmen & pendataan keluhan dilakukan langsung bersama praktisi saat sesi dimulai.' : noMobileFormNote}
 
@@ -195,13 +218,13 @@ Sampai jumpa di sesi Anda!`;
 
 📅 *Jadwal Sesi:* ${formattedDateTime}${visitLineManual}
 ⏱️ *Estimasi Durasi:* ${durationMinutes} menit
-📍 *Format:* ${format === 'ONLINE' ? 'Online via Video Call' : `Offline di Klinik — Jl. Batua Raya 10B No. 9, Makassar (${gmapsUrl})`}
+📍 *Format:* ${manualFormatLine}
 🏷️ *Pilihan Layanan:* ${serviceSummaryLine}
 
 💡 *Catatan Sebelum Sesi:*
 - Hipnoterapi Klinis dilakukan dalam kondisi *100% sadar penuh, nyaman, dan terkendali*.
 - Hindari konsumsi kafein berlebih 2 jam sebelum sesi.
-${format === 'ONLINE' ? '- Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : '- Mohon hadir 10 menit lebih awal.'}
+${format === 'ONLINE' ? '- Siapkan ruangan tenang, privat, dan koneksi internet stabil.' : format === 'HOMECARE' ? '- Mohon siapkan ruangan tenang dan privat di rumah Anda.' : '- Mohon hadir 10 menit lebih awal.'}
 
 ✅ ${format === 'ONLINE' ? 'Catatan: Tidak perlu isi formulir dari HP — asesmen & pendataan keluhan dilakukan langsung bersama praktisi saat sesi dimulai.' : noMobileFormNote}
 
@@ -210,37 +233,45 @@ Sampai jumpa di sesi Anda!`;
     return { gatewayMessage, manualMessage, ticketUrl };
   }
 
+  const gatewayLocationLine =
+    format === 'HOMECARE'
+      ? '*Format / Lokasi:* Homecare (Kunjungan ke Rumah Pasien)'
+      : '*Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)';
+  const manualLocationLines =
+    format === 'HOMECARE'
+      ? '🏠 *Format / Lokasi:* Homecare (Kunjungan ke Rumah Pasien)'
+      : `📍 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar\n🗺️ *Google Maps:* ${gmapsUrl}`;
+
   const gatewayMessage = `Halo *${params.fullName}*, jadwal *Totok Saraf* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
 *Jadwal Terapi:* ${formattedDateTime}${visitLineGateway}
 *Estimasi Durasi:* ${durationMinutes} menit
-*Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari Ruang Pulih Makassar di Google Maps)
+${gatewayLocationLine}
 *Pilihan Paket:* ${serviceSummaryLine}
 
 *Tips Persiapan:*
 - Kenakan pakaian longgar dan nyaman (kaos & celana training).
 - Hindari makan berat 1 jam sebelum sesi terapi.
-- Mohon hadir 10 menit lebih awal.
+${format === 'HOMECARE' ? '- Mohon siapkan ruangan/alas nyaman di rumah & pastikan alamat sudah sesuai.' : '- Mohon hadir 10 menit lebih awal.'}
 
 ${noMobileFormNote}
 
-Sampai jumpa di Ruang Pulih Makassar!`;
+Sampai jumpa di sesi terapi Anda!`;
 
   const manualMessage = `Halo *${params.fullName}*, jadwal *Totok Saraf* Anda di *Ruang Pulih Makassar* telah terkonfirmasi:
 
 📅 *Jadwal Terapi:* ${formattedDateTime}${visitLineManual}
-📍 *Alamat Klinik:* Jl. Batua Raya 10B No. 9, Makassar
-🗺️ *Google Maps:* ${gmapsUrl}
+${manualLocationLines}
 🏷️ *Pilihan Paket:* ${serviceSummaryLine}
 
 💡 *Tips Persiapan:*
 - Kenakan pakaian longgar dan nyaman (kaos & celana training).
 - Hindari makan berat 1 jam sebelum sesi terapi.
-- Mohon hadir 10 menit lebih awal.
+${format === 'HOMECARE' ? '- Mohon siapkan ruangan/alas nyaman di rumah & pastikan alamat sudah sesuai.' : '- Mohon hadir 10 menit lebih awal.'}
 
 ✅ ${noMobileFormNote}
 
-Sampai jumpa di Ruang Pulih Makassar!`;
+Sampai jumpa di sesi terapi Anda!`;
 
   return { gatewayMessage, manualMessage, ticketUrl };
 }
@@ -258,7 +289,14 @@ export function buildHMinus1MessageBody(params: {
     if (format === 'ONLINE') {
       return `Halo *${params.fullName}*, pengingat jadwal sesi *Konseling & Hipnoterapi Klinis (Online Video Call)* Anda bersama Ruang Pulih Makassar besok pukul ${params.formattedTime}.\n\nMohon siapkan ruangan yang tenang, privat, dan koneksi internet stabil. Jika berhalangan atau ingin ubah jadwal, balas pesan ini ya. Terima kasih.`;
     }
+    if (format === 'HOMECARE') {
+      return `Halo *${params.fullName}*, pengingat jadwal *Homecare Konseling & Hipnoterapi Klinis* Anda bersama Ruang Pulih Makassar besok pukul ${params.formattedTime}.\n\nMohon siapkan ruangan tenang dan privat di rumah Anda. Jika berhalangan atau ingin mengubah jam, balas pesan ini agar jadwal dapat kami sesuaikan. Terima kasih.`;
+    }
     return `Halo *${params.fullName}*, pengingat jadwal sesi *Konseling & Hipnoterapi Klinis* Anda di Ruang Pulih Makassar besok pukul ${params.formattedTime} di Jl. Batua Raya 10B No. 9, Makassar.\n\nMohon hadir 10 menit lebih awal. Jika berhalangan hadir atau ingin mengubah jam, balas pesan ini agar slot dapat kami sesuaikan. Terima kasih.`;
+  }
+
+  if (format === 'HOMECARE') {
+    return `Halo *${params.fullName}*, pengingat jadwal *Homecare Totok Saraf* Anda bersama Ruang Pulih Makassar besok pukul ${params.formattedTime}.\n\nPraktisi kami akan berkunjung ke lokasi Anda sesuai alamat yang telah dikonfirmasi. Jika berhalangan atau ingin mengubah jam, balas pesan ini ya. Terima kasih.`;
   }
 
   return `Halo *${params.fullName}*, pengingat jadwal *Totok Saraf* Anda di Ruang Pulih Makassar besok pukul ${params.formattedTime} di Jl. Batua Raya 10B No. 9, Makassar.\n\nMohon pastikan kehadiran Anda tepat waktu. Jika berhalangan hadir atau ingin mengubah jam, balas pesan ini agar slot dapat kami sesuaikan. Terima kasih.`;
@@ -277,7 +315,14 @@ export function buildHMinus2hMessageBody(params: {
     if (format === 'ONLINE') {
       return `Halo *${params.fullName}*, pengingat sesi: *Konseling & Hipnoterapi Klinis (Online)* Anda akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nSilakan siapkan tempat duduk nyaman, suasana tenang, serta earphone bila ada. Praktisi kami siap memandu Anda.`;
     }
+    if (format === 'HOMECARE') {
+      return `Halo *${params.fullName}*, pengingat sesi: *Homecare Konseling & Hipnoterapi Klinis* Anda akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nPraktisi kami bersiap menuju lokasi Anda. Mohon siapkan ruangan tenang dan privat di rumah ya.`;
+    }
     return `Halo *${params.fullName}*, pengingat keberangkatan: Sesi *Konseling & Hipnoterapi Klinis* Anda di Ruang Pulih Makassar akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nRuangan konsultasi yang tenang dan praktisi kami di Jl. Batua Raya 10B No. 9, Makassar siap menyambut Anda. Hati-hati di jalan.`;
+  }
+
+  if (format === 'HOMECARE') {
+    return `Halo *${params.fullName}*, pengingat sesi: *Homecare Totok Saraf* Anda akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nTerapis kami bersiap menuju lokasi Anda. Mohon siapkan pakaian longgar dan ruangan yang nyaman ya.`;
   }
 
   return `Halo *${params.fullName}*, pengingat keberangkatan: Sesi *Totok Saraf* Anda di Ruang Pulih Makassar akan dimulai sekitar 2 jam lagi (hari ini pukul ${params.formattedTime}).\n\nRuangan dan terapis kami di Jl. Batua Raya 10B No. 9, Makassar siap menyambut Anda. Hati-hati di jalan.`;
@@ -307,7 +352,12 @@ export function buildPostReviewMessageBody(params: BuildPostReviewMessageInput):
   });
 
   if (serviceCtx.category === 'HIPNOTERAPI') {
-    const formatSuffix = serviceCtx.format === 'ONLINE' ? ' (Online)' : '';
+    const formatSuffix =
+      serviceCtx.format === 'ONLINE'
+        ? ' (Online)'
+        : serviceCtx.format === 'HOMECARE'
+        ? ' (Homecare)'
+        : '';
     return `Halo Bapak/Ibu *${params.fullName}*, terima kasih telah menjalani sesi *Konseling & Hipnoterapi Klinis*${formatSuffix} hari ini bersama *Ruang Pulih Makassar*.
 
 Bagaimana rasa ketenangan, kenyamanan pikiran, dan kualitas istirahat/tidur Anda beberapa jam setelah sesi tadi?
@@ -319,7 +369,7 @@ Bagaimana rasa ketenangan, kenyamanan pikiran, dan kualitas istirahat/tidur Anda
 Jika ada pertanyaan atau ingin memberi kabar mengenai perkembangan Anda, silakan balas pesan ini kapan saja. Praktisi kami siap mendampingi Anda.`;
   }
 
-  return `Halo Bapak/Ibu *${params.fullName}*, terima kasih telah menjalani sesi *Totok Saraf* hari ini di *Ruang Pulih Makassar*.
+  return `Halo Bapak/Ibu *${params.fullName}*, terima kasih telah menjalani sesi *Totok Saraf*${serviceCtx.format === 'HOMECARE' ? ' (Homecare)' : ''} hari ini bersama *Ruang Pulih Makassar*.
 
 Bagaimana kondisi tubuh dan rasa nyaman Anda sekarang beberapa jam pasca sesi terapi tadi?
 

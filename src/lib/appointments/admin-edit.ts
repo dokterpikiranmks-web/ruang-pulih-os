@@ -36,7 +36,8 @@ export const EditAppointmentSchema = z.object({
       'HIPNOTERAPI_PAKET_3',
     ])
     .optional(),
-  session_format: z.enum(['OFFLINE', 'ONLINE']).optional(),
+  session_format: z.enum(['OFFLINE', 'ONLINE', 'HOMECARE']).optional(),
+  custom_price_idr: z.coerce.number().int().min(0).optional().nullable(),
   amount_paid_idr: z.number().int().min(0).optional(),
   notify_patient_wa: z.boolean().optional().default(false),
   patient_name: z.string().trim().min(2, 'Nama pasien minimal 2 karakter').optional(),
@@ -246,6 +247,16 @@ export async function applyAppointmentPatch(admin: any, appointmentId: string, p
     (payload.package_type as ServicePackageKey | undefined) || existingMeta.serviceKey;
   const activeFormat: SessionFormat = payload.session_format || existingMeta.format;
   const activeServiceDef = SERVICE_PACKAGE_CATALOG[activeServiceKey];
+  const effectiveCustomPriceIdr: number | null =
+    activeFormat === 'HOMECARE'
+      ? typeof payload.custom_price_idr === 'number' && Number.isFinite(payload.custom_price_idr)
+        ? Math.round(payload.custom_price_idr)
+        : existingMeta.format === 'HOMECARE'
+        ? existingMeta.priceIdr
+        : activeServiceDef.priceIdr
+      : null;
+  const effectiveServicePriceIdr =
+    effectiveCustomPriceIdr !== null ? effectiveCustomPriceIdr : activeServiceDef.priceIdr;
 
   const updateData: {
     patient_id?: string;
@@ -320,12 +331,22 @@ export async function applyAppointmentPatch(admin: any, appointmentId: string, p
     updateData.status = requestedStatus;
   }
 
-  if (payload.complaint_summary !== undefined || payload.package_type || payload.session_format) {
+  if (
+    payload.complaint_summary !== undefined ||
+    payload.package_type ||
+    payload.session_format ||
+    payload.custom_price_idr !== undefined
+  ) {
     const baseNote =
       payload.complaint_summary !== undefined
         ? payload.complaint_summary
         : existingMeta.cleanNotes;
-    updateData.notes = encodeServiceNotes(baseNote, activeServiceKey, activeFormat);
+    updateData.notes = encodeServiceNotes(
+      baseNote,
+      activeServiceKey,
+      activeFormat,
+      effectiveCustomPriceIdr
+    );
   }
 
   if (payload.package_type) {
@@ -335,7 +356,7 @@ export async function applyAppointmentPatch(admin: any, appointmentId: string, p
   if (payload.amount_paid_idr !== undefined) {
     updateData.amount_paid_idr = payload.amount_paid_idr;
   } else if (requestedStatus === 'COMPLETED' && currentAppt.amount_paid_idr === 0) {
-    updateData.amount_paid_idr = activeServiceDef.priceIdr;
+    updateData.amount_paid_idr = effectiveServicePriceIdr;
   }
 
   // 4. Execute appointment update (with automatic 23514 fallback if DB lacks CANCELLED check migration)
@@ -463,10 +484,16 @@ export async function applyAppointmentPatch(admin: any, appointmentId: string, p
       rescheduleMsg = `Halo *${effectivePatient.full_name}*, jadwal ${activeServiceDef.category === 'HIPNOTERAPI' ? 'Konseling & Hipnoterapi Klinis' : 'terapi'} Anda di *Ruang Pulih Makassar* telah disesuaikan oleh praktisi:
 
 *Jadwal Baru:* ${formattedDateTime}
-*${activeFormat === 'ONLINE' ? 'Format:* Online via Video Call' : 'Lokasi Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari "Ruang Pulih Makassar" di Google Maps)'}
-*Paket:* ${activeServiceDef.label}
+*${
+        activeFormat === 'ONLINE'
+          ? 'Format:* Online via Video Call'
+          : activeFormat === 'HOMECARE'
+          ? `Format:* Homecare (Kunjungan ke Rumah Pasien) — Estimasi Biaya Rp ${effectiveServicePriceIdr.toLocaleString('id-ID')}`
+          : 'Lokasi Klinik:* Jl. Batua Raya 10B No. 9, Makassar (Cari "Ruang Pulih Makassar" di Google Maps)'
+      }
+*Paket:* ${activeServiceDef.label}${activeFormat === 'HOMECARE' ? ' [Homecare]' : ''}
 
-Catatan: Tidak perlu mengisi formulir dari HP — pemeriksaan & pendataan keluhan dilakukan langsung saat Anda tiba di klinik.
+Catatan: Tidak perlu mengisi formulir dari HP — pemeriksaan & pendataan keluhan dilakukan langsung saat sesi terapi.
 
 Sampai jumpa di Ruang Pulih Makassar!`;
 

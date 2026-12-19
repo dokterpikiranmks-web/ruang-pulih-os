@@ -133,6 +133,7 @@ export default function ManualBookingModal({
   const [complaintSummary, setComplaintSummary] = useState('');
   const [packageType, setPackageType] = useState<ServicePackageKey>('SINGLE_150K');
   const [sessionFormat, setSessionFormat] = useState<SessionFormat>('OFFLINE');
+  const [customHomecareFee, setCustomHomecareFee] = useState<string>('');
   const [isPackageSession, setIsPackageSession] = useState(false);
   const [sendWa, setSendWa] = useState(true);
 
@@ -181,6 +182,7 @@ export default function ManualBookingModal({
         activeWorkspace === 'hipnoterapi' ? 'HIPNOTERAPI_LENGKAP' : 'SINGLE_150K'
       );
       setSessionFormat('OFFLINE');
+      setCustomHomecareFee('');
       setIsPackageSession(false);
       setIsUrgentMode(Boolean(defaultUrgentMode));
       setCustomTimeWita(nowWita.timeHm);
@@ -265,8 +267,10 @@ export default function ManualBookingModal({
       patient.last_service_type && patient.last_service_type in SERVICE_PACKAGE_CATALOG
         ? patient.last_service_type
         : 'SINGLE_150K';
-    const prevFormat =
-      SERVICE_PACKAGE_CATALOG[prevService].category === 'HIPNOTERAPI'
+    const prevFormat: SessionFormat =
+      patient.last_session_format === 'HOMECARE'
+        ? 'HOMECARE'
+        : SERVICE_PACKAGE_CATALOG[prevService].category === 'HIPNOTERAPI'
         ? patient.last_session_format || 'OFFLINE'
         : 'OFFLINE';
     const visits = patient.visit_count ?? 1;
@@ -279,6 +283,7 @@ export default function ManualBookingModal({
     setAddress(patient.address || '');
     setPackageType(prevService);
     setSessionFormat(prevFormat);
+    setCustomHomecareFee('');
     const prevComplaint =
       patient.last_complaint?.trim() || `Evaluasi kontrol sesi ke-${visits + 1}`;
     setRememberedLastComplaint(prevComplaint);
@@ -327,6 +332,15 @@ export default function ManualBookingModal({
       return;
     }
 
+    const parsedHomecareFee = Number(customHomecareFee.replace(/\D/g, ''));
+    if (
+      sessionFormat === 'HOMECARE' &&
+      (!customHomecareFee.trim() || !Number.isFinite(parsedHomecareFee) || parsedHomecareFee < 0)
+    ) {
+      setErrorMsg('Biaya Homecare wajib diisi manual sesuai jarak lokasi pasien.');
+      return;
+    }
+
     if (isUrgentMode) {
       if (!selectedDate || !customTimeWita) {
         setErrorMsg('Tanggal dan jam bebas WITA wajib diisi pada mode Urgent.');
@@ -355,7 +369,13 @@ export default function ManualBookingModal({
           complaint_summary: complaintSummary.trim() || null,
           complaint_mode: complaintMode,
           package_type: packageType,
-          session_format: activeCategory === 'HIPNOTERAPI' ? sessionFormat : 'OFFLINE',
+          session_format:
+            sessionFormat === 'HOMECARE'
+              ? 'HOMECARE'
+              : activeCategory === 'HIPNOTERAPI'
+              ? sessionFormat
+              : 'OFFLINE',
+          custom_price_idr: sessionFormat === 'HOMECARE' ? Math.round(parsedHomecareFee) : null,
           slot_start: isUrgentMode ? null : selectedSlotStart,
           is_urgent_override: isUrgentMode,
           custom_date_wita: isUrgentMode ? selectedDate : null,
@@ -886,7 +906,7 @@ export default function ManualBookingModal({
                         type="button"
                         onClick={() => {
                           setPackageType(opt.key);
-                          if (!opt.key.startsWith('HIPNOTERAPI')) {
+                          if (!opt.key.startsWith('HIPNOTERAPI') && sessionFormat === 'ONLINE') {
                             setSessionFormat('OFFLINE');
                           }
                         }}
@@ -903,25 +923,65 @@ export default function ManualBookingModal({
                     ))}
                   </div>
 
-                  {activeCategory === 'HIPNOTERAPI' && (
-                    <div className="flex items-center gap-2 pt-1">
+                  {/* Format Sesi: Klinik / Online (Hipno) / Homecare (Manual Fee) */}
+                  <div className="space-y-2 pt-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-bold text-gray-600">Format Sesi:</span>
-                      {(['OFFLINE', 'ONLINE'] as const).map((fmt) => (
+                      {(activeCategory === 'HIPNOTERAPI'
+                        ? (['OFFLINE', 'ONLINE', 'HOMECARE'] as const)
+                        : (['OFFLINE', 'HOMECARE'] as const)
+                      ).map((fmt) => (
                         <button
                           key={fmt}
                           type="button"
                           onClick={() => setSessionFormat(fmt)}
-                          className={`rounded-lg px-3 py-1 text-[11px] font-bold border transition ${
+                          className={`rounded-lg px-3 py-1.5 text-[11px] font-bold border transition ${
                             sessionFormat === fmt
-                              ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                              : 'border-gray-200 bg-white text-gray-600'
+                              ? fmt === 'HOMECARE'
+                                ? 'border-orange-500 bg-orange-50 text-orange-800 ring-1 ring-orange-400'
+                                : fmt === 'ONLINE'
+                                ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                                : 'border-klinik-primary bg-emerald-50 text-klinik-primary'
+                              : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
                           }`}
                         >
-                          {fmt === 'OFFLINE' ? 'Offline (Klinik Makassar)' : 'Online (Video Call)'}
+                          {fmt === 'OFFLINE'
+                            ? 'Offline (Klinik Makassar)'
+                            : fmt === 'ONLINE'
+                            ? 'Online (Video Call)'
+                            : '🏠 Homecare (Kunjungan Rumah)'}
                         </button>
                       ))}
                     </div>
-                  )}
+
+                    {sessionFormat === 'HOMECARE' && (
+                      <div className="rounded-xl border border-orange-200 bg-orange-50/70 p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="text-[11px] font-extrabold text-orange-950">
+                            Biaya Homecare (Rp — Isi Manual Sesuai Jarak) <span className="text-red-500">*</span>
+                          </label>
+                          {customHomecareFee.replace(/\D/g, '') !== '' && (
+                            <span className="text-[11px] font-mono font-extrabold text-orange-800">
+                              Rp {Number(customHomecareFee.replace(/\D/g, '')).toLocaleString('id-ID')}
+                            </span>
+                          )}
+                        </div>
+                        <input
+                          type="number"
+                          min="0"
+                          step="1000"
+                          required
+                          value={customHomecareFee}
+                          onChange={(e) => setCustomHomecareFee(e.target.value)}
+                          placeholder="Contoh: 250000 (tergantung jarak lokasi pasien)"
+                          className="w-full rounded-lg border border-orange-300 bg-white px-3 py-2 text-xs font-mono font-bold text-orange-950 focus:border-orange-500 focus:outline-hidden focus:ring-1 focus:ring-orange-400"
+                        />
+                        <p className="text-[10px] text-orange-800/90">
+                          Tarif ini akan dicatat otomatis pada jadwal, tiket WhatsApp, dan nominal kas saat sesi selesai. Pastikan alamat pasien lengkap di atas.
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Pemilihan Tanggal & Sesi Jam (WITA) — Reguler vs Urgent / Jam Bebas */}
@@ -1249,7 +1309,8 @@ export default function ManualBookingModal({
                   isSubmitting ||
                   (!isUrgentMode && !selectedSlotStart) ||
                   (isUrgentMode && (!selectedDate || !customTimeWita)) ||
-                  (bookingTab === 'EXISTING' && !selectedPatientId)
+                  (bookingTab === 'EXISTING' && !selectedPatientId) ||
+                  (sessionFormat === 'HOMECARE' && customHomecareFee.replace(/\D/g, '') === '')
                 }
                 className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 bg-white px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-50 transition disabled:opacity-50"
               >
@@ -1267,7 +1328,8 @@ export default function ManualBookingModal({
                   isSubmitting ||
                   (!isUrgentMode && !selectedSlotStart) ||
                   (isUrgentMode && (!selectedDate || !customTimeWita)) ||
-                  (bookingTab === 'EXISTING' && !selectedPatientId)
+                  (bookingTab === 'EXISTING' && !selectedPatientId) ||
+                  (sessionFormat === 'HOMECARE' && customHomecareFee.replace(/\D/g, '') === '')
                 }
                 className="inline-flex items-center gap-1.5 rounded-xl bg-klinik-primary px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-klinik-primaryLight transition disabled:opacity-50"
               >

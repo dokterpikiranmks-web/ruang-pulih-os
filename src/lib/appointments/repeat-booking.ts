@@ -222,6 +222,7 @@ export function encodeRepeatBookingNotes(params: {
   complaintSummary?: string | null;
   serviceKey: ServicePackageKey;
   sessionFormat?: SessionFormat;
+  customPriceIdr?: number | null;
   visitNumber?: number;
   isPackageSession?: boolean;
   packageNote?: string | null;
@@ -241,7 +242,8 @@ export function encodeRepeatBookingNotes(params: {
   return encodeServiceNotes(
     bodyWithSessionTag || null,
     params.serviceKey,
-    params.sessionFormat || 'OFFLINE'
+    params.sessionFormat || 'OFFLINE',
+    params.customPriceIdr
   );
 }
 

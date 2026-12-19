@@ -1363,6 +1363,11 @@ export default function AdminDashboardPage() {
                                 Online
                               </span>
                             )}
+                            {serviceMeta.format === 'HOMECARE' && (
+                              <span className="inline-block rounded-md bg-orange-50 border border-orange-300 px-1.5 py-0.5 text-[9px] font-extrabold text-orange-800">
+                                🏠 Homecare
+                              </span>
+                            )}
                           </div>
                         </td>
 

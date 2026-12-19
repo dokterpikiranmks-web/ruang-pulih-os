@@ -5,7 +5,7 @@
  */
 
 export type ServiceCategory = 'TOTOK_SARAF' | 'HIPNOTERAPI';
-export type SessionFormat = 'OFFLINE' | 'ONLINE';
+export type SessionFormat = 'OFFLINE' | 'ONLINE' | 'HOMECARE';
 export type DbPackageType = 'SINGLE_150K' | 'PACKAGE_3X_400K';
 
 export type ServicePackageKey =
@@ -74,7 +74,7 @@ export const SERVICE_PACKAGE_CATALOG: Record<ServicePackageKey, ServicePackageDe
 };
 
 const SERVICE_TAG_REGEX =
-  /\[LAYANAN:([A-Z0-9_]+)\|FORMAT:(OFFLINE|ONLINE)\|TARIF:(\d+)\]\s*/i;
+  /\[LAYANAN:([A-Z0-9_]+)\|FORMAT:(OFFLINE|ONLINE|HOMECARE)\|TARIF:(\d+)\]\s*/i;
 
 export function stripServiceMetaTag(notes?: string | null): string {
   if (!notes) return '';
@@ -84,11 +84,16 @@ export function stripServiceMetaTag(notes?: string | null): string {
 export function encodeServiceNotes(
   baseNotes: string | null | undefined,
   serviceKey: ServicePackageKey,
-  format: SessionFormat = 'OFFLINE'
+  format: SessionFormat = 'OFFLINE',
+  customPriceIdr?: number | null
 ): string {
   const def = SERVICE_PACKAGE_CATALOG[serviceKey] || SERVICE_PACKAGE_CATALOG.SINGLE_150K;
   const clean = stripServiceMetaTag(baseNotes);
-  const tag = `[LAYANAN:${def.key}|FORMAT:${format}|TARIF:${def.priceIdr}]`;
+  const resolvedPrice =
+    typeof customPriceIdr === 'number' && Number.isFinite(customPriceIdr) && customPriceIdr >= 0
+      ? Math.round(customPriceIdr)
+      : def.priceIdr;
+  const tag = `[LAYANAN:${def.key}|FORMAT:${format}|TARIF:${resolvedPrice}]`;
   return clean ? `${tag} ${clean}` : tag;
 }
 
@@ -129,14 +134,22 @@ export function parseAppointmentServiceMeta(input: {
 
   let serviceKey: ServicePackageKey | null = null;
   let format: SessionFormat = 'OFFLINE';
+  let customPriceFromTag: number | null = null;
 
   if (match) {
     const rawKey = match[1].toUpperCase() as ServicePackageKey;
     if (rawKey in SERVICE_PACKAGE_CATALOG) {
       serviceKey = rawKey;
     }
-    if (match[2]?.toUpperCase() === 'ONLINE') {
+    const rawFormat = match[2]?.toUpperCase();
+    if (rawFormat === 'ONLINE') {
       format = 'ONLINE';
+    } else if (rawFormat === 'HOMECARE') {
+      format = 'HOMECARE';
+    }
+    const parsedTarif = Number(match[3]);
+    if (Number.isFinite(parsedTarif) && parsedTarif >= 0) {
+      customPriceFromTag = Math.round(parsedTarif);
     }
   }
 
@@ -164,12 +177,29 @@ export function parseAppointmentServiceMeta(input: {
       serviceKey = 'SINGLE_150K';
     }
 
-    if (lowerNotes.includes('online') || lowerNotes.includes('video call')) {
+    if (
+      lowerNotes.includes('homecare') ||
+      lowerNotes.includes('home care') ||
+      lowerNotes.includes('kunjungan rumah')
+    ) {
+      format = 'HOMECARE';
+    } else if (lowerNotes.includes('online') || lowerNotes.includes('video call')) {
       format = 'ONLINE';
     }
   }
 
   const def = SERVICE_PACKAGE_CATALOG[serviceKey];
+  const priceIdr =
+    format === 'HOMECARE' && customPriceFromTag !== null ? customPriceFromTag : def.priceIdr;
+  const formattedShortPrice =
+    priceIdr >= 1_000_000
+      ? `Rp ${(priceIdr / 1_000_000).toLocaleString('id-ID', { maximumFractionDigits: 2 })}jt`
+      : `Rp ${Math.round(priceIdr / 1000)}k`;
+  const shortLabel =
+    format === 'HOMECARE'
+      ? `${def.shortLabel.replace(/\s*\(Rp[^)]+\)/i, '').trim()} (${formattedShortPrice})`
+      : def.shortLabel;
+  const label = format === 'HOMECARE' ? `${def.label} [Homecare]` : def.label;
   const durationMinutes = input.slot_start
     ? inferSlotDurationMinutes(input.slot_start, serviceKey)
     : def.defaultDurationMinutes;
@@ -178,9 +208,9 @@ export function parseAppointmentServiceMeta(input: {
     serviceKey,
     category: def.category,
     format,
-    label: def.label,
-    shortLabel: def.shortLabel,
-    priceIdr: def.priceIdr,
+    label,
+    shortLabel,
+    priceIdr,
     durationMinutes,
     cleanNotes: stripServiceMetaTag(notes),
   };

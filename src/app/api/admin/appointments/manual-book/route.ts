@@ -52,7 +52,13 @@ const ManualBookSchema = z
         'HIPNOTERAPI_PAKET_3',
       ])
       .default('SINGLE_150K'),
-    session_format: z.enum(['OFFLINE', 'ONLINE']).optional().default('OFFLINE'),
+    session_format: z.enum(['OFFLINE', 'ONLINE', 'HOMECARE']).optional().default('OFFLINE'),
+    custom_price_idr: z.coerce
+      .number()
+      .int('Biaya homecare harus berupa angka bulat Rupiah.')
+      .min(0, 'Biaya homecare tidak boleh negatif.')
+      .optional()
+      .nullable(),
     slot_start: z.string().optional().nullable(),
     is_urgent_override: z.boolean().optional().default(false),
     custom_date_wita: z.string().optional().nullable(),
@@ -75,6 +81,15 @@ const ManualBookSchema = z
     {
       message: 'Jam WITA (custom_time_wita) wajib diisi untuk mode Urgent, atau pilih slot jadwal reguler.',
       path: ['slot_start'],
+    }
+  )
+  .refine(
+    (data) =>
+      data.session_format !== 'HOMECARE' ||
+      (typeof data.custom_price_idr === 'number' && Number.isFinite(data.custom_price_idr) && data.custom_price_idr >= 0),
+    {
+      message: 'Biaya homecare wajib diisi manual sesuai jarak lokasi pasien.',
+      path: ['custom_price_idr'],
     }
   );
 
@@ -116,7 +131,15 @@ export async function POST(request: Request) {
     const serviceKey = payload.package_type as ServicePackageKey;
     const serviceDef = SERVICE_PACKAGE_CATALOG[serviceKey];
     const sessionFormat: SessionFormat =
-      serviceDef.category === 'HIPNOTERAPI' ? payload.session_format : 'OFFLINE';
+      payload.session_format === 'HOMECARE'
+        ? 'HOMECARE'
+        : serviceDef.category === 'HIPNOTERAPI'
+        ? payload.session_format
+        : 'OFFLINE';
+    const customPriceIdr =
+      sessionFormat === 'HOMECARE' && typeof payload.custom_price_idr === 'number'
+        ? Math.round(payload.custom_price_idr)
+        : null;
     const durationMinutes = isUrgentOverride
       ? serviceDef.defaultDurationMinutes
       : inferSlotDurationMinutes(slotStartDate, serviceKey);
@@ -182,6 +205,7 @@ export async function POST(request: Request) {
       complaintSummary: payload.complaint_summary || null,
       serviceKey,
       sessionFormat,
+      customPriceIdr,
       visitNumber,
       isPackageSession,
       packageNote: resolvedPackageNote,
@@ -324,6 +348,7 @@ export async function POST(request: Request) {
       slotStart: finalSlotStartIso,
       serviceKey,
       sessionFormat,
+      customPriceIdr,
       notes: taggedNotes,
       isPackageSession,
       packageNote: resolvedPackageNote,
